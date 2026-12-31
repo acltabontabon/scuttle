@@ -82,15 +82,3 @@ npm run screenshots -- overview      # or some
 
 This needs Chrome and `cwebp`. The picture that links to the site show,
 `www/public/social.png`, is made from `brand/social.html` by the same command.
-
-## Publishing
-
-`.github/workflows/pages.yml` publishes on a push to `main` that touches `www/`
-or `docs/media/`, or by hand from the Actions tab. It does not run for a release
-tag: the page looks up the latest release when it is opened.
-
-The page describes the version in `main`. If that is ahead of the last release,
-publish the release first, or the page promises what the download does not have.
-
-The domain is set under **Settings → Pages**, with a `CNAME` record from `scuttle` to
-`acltabontabon.github.io` in the DNS of `aclt.dev`. A `CNAME` file would do nothing.
