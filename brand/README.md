@@ -1,10 +1,10 @@
 # Brand
 
 Scuttle's mark is a crab reduced to straight cuts: two claws that open like
-brackets, one body, two legs. It is symmetrical, has one colour, and stays
+brackets, one body, two legs. It is symmetrical, has one color, and stays
 readable at 16 pixels.
 
-Everything here is generated. The shapes and colours live in one place,
+Everything here is generated. The shapes and colors live in one place,
 [`scripts/brand.mjs`](../scripts/brand.mjs):
 
 ```sh
@@ -17,7 +17,7 @@ npm run screenshots -- social     # www/public/social.png, from social.html
 | `logo.svg`, `logo-dark.svg` | Mark and name together, for light and dark backgrounds |
 | `symbol.svg`, `symbol-dark.svg` | The mark alone |
 | `symbol-small.svg` | The mark for 16 to 24 pixels, with wider gaps |
-| `symbol-black.svg`, `symbol-white.svg` | One colour, where a brand colour is not possible |
+| `symbol-black.svg`, `symbol-white.svg` | One color, where a brand color is not possible |
 | `wordmark.svg`, `wordmark-dark.svg` | The name alone |
 | `app-icon-macos.svg` | On the rounded tile macOS expects, with its margin and shadow |
 | `app-icon-windows.svg` | On a tile that fills the square |
@@ -35,6 +35,6 @@ or tray icons) and the favicons in `www/public/`.
 Give the mark a margin of at least a quarter of its height. Do not outline it,
 tilt it, fill it with a gradient, or give it a face.
 
-The colours of the interface are in
+The colors of the interface are in
 [`src/styles/tokens.css`](../src/styles/tokens.css); the website uses the same
 ones.

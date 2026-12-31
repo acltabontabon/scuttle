@@ -16,7 +16,7 @@ npm --prefix www run preview    # the built site, at http://localhost:4173
 ```
 
 - `www/index.html`: all of the copy, the metadata and the FAQ
-- `www/src/styles.css`: the colours are the application's own. If one changes in
+- `www/src/styles.css`: the colors are the application's own. If one changes in
   `src/styles/tokens.css`, change it here too
 - `www/src/demo.js`: the repository that fills up. Its sizes are invented and
   the page says so; its rules are the application's
@@ -92,29 +92,28 @@ tag: the page looks up the latest release when it is opened.
 The page describes the version in `main`. If that is ahead of the last release,
 publish the release first, or the page promises what the download does not have.
 
-### Connecting scuttle.aclt.dev
+### scuttle.aclt.dev
 
-Nothing in this repository does this by itself. It is done once, by somebody
-with access to the repository's settings and to the DNS of `aclt.dev`:
+The domain is a setting of the repository and one DNS record, and nothing in the
+repository changes either:
 
-1. In the account's settings under **Pages**, verify `aclt.dev` as a domain, so
-   that nobody else can claim a name below it.
-2. In this repository, **Settings → Pages**: choose **GitHub Actions** as the
-   source and enter `scuttle.aclt.dev` as the custom domain. Do this before the
-   DNS record exists.
-3. Where `aclt.dev` has its DNS, add one record. Leave every other one as it is.
+- **Settings → Pages** has `scuttle.aclt.dev` as the custom domain, with **Enforce
+  HTTPS** on. `aclt.dev` is verified in the account's settings, so nobody else can
+  claim a name below it.
+- The DNS of `aclt.dev` has this record, with the provider's proxy off so that
+  GitHub can renew the certificate:
 
-   | Type | Name | Target |
-   | --- | --- | --- |
-   | `CNAME` | `scuttle` | `acltabontabon.github.io` |
+  | Type | Name | Target |
+  | --- | --- | --- |
+  | `CNAME` | `scuttle` | `acltabontabon.github.io` |
 
-   With a provider that can put a proxy in front of a record, leave the proxy
-   off, at least until GitHub has issued the certificate.
-4. Back in **Settings → Pages**, wait for the DNS check to pass and turn on
-   **Enforce HTTPS**.
-5. Open <https://scuttle.aclt.dev/> and <https://scuttle.aclt.dev/social.png>.
+To set it up again somewhere else, enter the domain in the settings before the
+record exists. If no certificate has arrived some minutes after the record
+resolves, clear the custom domain and enter it again: GitHub does not always look
+a second time.
 
 A `CNAME` file is not needed and would do nothing: Pages ignores it when a
-workflow deploys. The domain of the account's own site is not affected. Until
-this is done the site stays under `/scuttle/` of that one, and the application's
-link to the website under **Settings → About** leads nowhere.
+workflow deploys. `acltabontabon.github.io/scuttle/` leads to the new address.
+`/scuttle/` on the domain of the account's own site does not: GitHub stops serving
+a project there once it has a domain of its own, so a redirect has to come from
+that site.

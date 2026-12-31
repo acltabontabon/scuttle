@@ -122,7 +122,7 @@ impl Default for World {
 impl World {
     pub fn new() -> World {
         let tmp = tempfile::tempdir().expect("temp dir");
-        let home = tmp.path().join("home/rummager");
+        let home = tmp.path().join("home").join("rummager");
         std::fs::create_dir_all(&home).expect("home");
         let platform = FixedPlatform::new(&home);
         World {
