@@ -90,14 +90,14 @@ impl Reason {
         match self {
             Reason::NotWanted => "Background checks are off.".into(),
             Reason::Paused => "Paused.".into(),
-            Reason::Recently => "Looked recently.".into(),
-            Reason::Settling => "Just started.".into(),
-            Reason::JustWoke => "The machine just woke.".into(),
+            Reason::Recently => "Scanned recently.".into(),
+            Reason::Settling => "Scuttle just started.".into(),
+            Reason::JustWoke => "The computer just woke up.".into(),
             Reason::Watching => "You are using Scuttle.".into(),
             Reason::Busy => "Scuttle is busy.".into(),
-            Reason::NeverRummaged => "Waiting for a rummage of your own first.".into(),
-            Reason::NoRoots => "There is nowhere to look.".into(),
-            Reason::Conditions(why) => format!("Waiting — {why}."),
+            Reason::NeverRummaged => "Waiting for you to run a first scan.".into(),
+            Reason::NoRoots => "There are no folders to scan.".into(),
+            Reason::Conditions(why) => format!("Waiting: {why}."),
         }
     }
 }

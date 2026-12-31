@@ -52,7 +52,7 @@ representative trees in a temp directory; extend it rather than reaching for
 ## Adding a detector
 
 See [docs/writing-a-detector.md](docs/writing-a-detector.md). For a build tool, a
-package cache, a coding agent or a game engine, write a *recogniser* instead: one
+package cache, a coding agent or a game engine, write a *recognizer* instead: one
 function that says what something is, and one entry in a table of tests. Every
 safety question is answered for you.
 
@@ -69,30 +69,29 @@ If your detector needs a new signal, add a variant to `EvidenceKind` rather
 than writing prose into a `remark`. Detection logic belongs in structured data
 that can be tested; prose belongs at the edges.
 
-## Colour
+## Interface
 
-Text colours come from the `--ink-*` tokens, or the `--*-ink` accent siblings.
-The plain accents (`--honey`, `--moss`, `--clay`) are for fills, dots, bars and
-borders; they do not have enough contrast to set type in. `--rule` draws
-hairlines, `--hollow` fills recesses — those move in opposite directions
-between the two themes, so they are not interchangeable.
+Colors, spacing and type come from `src/styles/tokens.css`; do not write a color
+into a component. Emerald means *recommended* or *the main action*. Amber is for a
+warning and red for what cannot be undone, and neither is decoration.
+`src/styles/tokens.test.ts` reads the stylesheet and fails when text becomes hard
+to read in either theme.
 
-`src/styles/tokens.test.ts` reads the stylesheet and checks all of this, so a
-palette change that makes something unreadable fails the suite rather than
-someone's eyes.
+Everything has to work with the keyboard alone, at 880 × 560, in both themes and
+with reduced motion. The [workbench](docs/development.md#the-design-workbench)
+shows all of it.
 
-## Voice
+## Words
 
-Scuttle's personality lives almost entirely in short remarks derived from real
-findings. The rules:
-
+- Say what happens to the file: scan, review, move to quarantine, restore, remove
+  permanently. No metaphors for it.
 - Never manufacture urgency. No exclamation marks, no capitals, no counters of
   "problems".
-- Never claim certainty you don't have. "Not sure about this one" is a feature.
-- **Never be funny near a destructive action.** Confirmation copy, safety
-  notices and refusal messages are plain, specific and serious. There's a test
-  that checks the outcome copy for this; there is no test that can check your
-  judgement on a new string.
+- Never claim certainty you don't have. "Scuttle is not sure what this is" is a
+  feature.
+- Confirmations, warnings and refusals are plain and specific. There's a test that
+  checks the outcome copy for this; there is no test that can check your judgement
+  on a new string.
 
 ## Pull requests
 

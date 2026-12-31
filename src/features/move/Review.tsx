@@ -1,8 +1,11 @@
 import { useState } from 'react'
 
 import { useStore } from '@/app/store'
-import { useModal } from '@/components/useModal'
-import { atLeast, bytes } from '@/lib/format'
+import { Sheet } from '@/components/Sheet'
+import sheet from '@/components/Sheet.module.css'
+import { Button, Prose } from '@/components/ui'
+import controls from '@/components/ui.module.css'
+import { atLeast, bytes, count } from '@/lib/format'
 import type { CautionKind, MovePlan, MoveRequest, PlannedItem } from '@/lib/types'
 
 import {
@@ -13,18 +16,15 @@ import {
   shapeLine,
   worthAnotherLook,
 } from './reviewing'
-import styles from './Review.module.css'
 
 /**
  * What a move will do, before it does it.
  *
- * Every way of moving something opens this: a hand-picked batch, one item from
- * its detail sheet, a group, Scuttle's own suggestions. It shows the exact
- * path of each thing, whether it is a file or a whole folder, why Scuttle
- * noticed it, what it is unsure of, where it goes and how it comes back.
- * Cautions are accepted here once each, for the whole move — never file by
- * file — and the core refuses anything whose caution was not accepted,
- * whatever this screen does.
+ * Every way of moving something opens this. It shows the exact path of each
+ * thing, whether it is a file or a whole folder, why Scuttle noticed it, what
+ * it is unsure of, where it goes and how it comes back. Cautions are accepted
+ * here once each, for the whole move, never file by file; and the core refuses
+ * anything whose caution was not accepted, whatever this screen does.
  */
 export function Review() {
   const { review, closeReview, confirmReview, reviewAgain } = useStore()
@@ -34,151 +34,125 @@ export function Review() {
     for: null,
     kinds: new Set(),
   })
-  const sheet = useModal<HTMLElement>(review ? 'review' : null, closeReview)
-  const plan = review?.plan ?? null
-  const again = plan ? worthAnotherLook(plan) : []
-
   if (!review) return null
 
+  const { plan } = review
+  const again = plan ? worthAnotherLook(plan) : []
   const acknowledged: ReadonlySet<CautionKind> =
     accepted.for === review.request ? accepted.kinds : new Set()
   const toggle = (kind: CautionKind) => {
     const next = new Set(acknowledged)
-    if (next.has(kind)) next.delete(kind)
-    else next.add(kind)
+    if (!next.delete(kind)) next.add(kind)
     setAccepted({ for: review.request, kinds: next })
   }
 
   return (
-    <>
-      <div className={styles.scrim} onClick={closeReview} />
-      <section
-        ref={sheet}
-        className={styles.sheet}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="review-title"
-      >
-        <header className={styles.head}>
-          <h2 id="review-title" className={styles.title}>
-            Before anything moves
-          </h2>
-          {plan && <p className={styles.summary}>{summary(plan)}</p>}
-        </header>
-
-        <div className={styles.body}>
-          {!plan && <p className={styles.loading}>Checking exactly what would move…</p>}
-
-          {plan && (
-            <>
-              <ul className={styles.items}>
-                {/* What will not move, and why, comes first: it is the part
-                    that differs from what was asked for. */}
-                {[...plan.items.filter(stays), ...plan.items.filter((i) => !stays(i))].map((item) => (
-                  <Item
-                    key={`${item.finding_id}-${item.path}`}
-                    item={item}
-                    brief={plan.items.length > 3}
-                  />
-                ))}
-              </ul>
-
-              {plan.cautions.length > 0 && (
-                <fieldset className={styles.cautions}>
-                  <legend className={styles.sectionTitle}>Worth knowing first</legend>
-                  {plan.cautions.map((group) => (
-                    <label key={group.kind} className={styles.caution}>
-                      <input
-                        type="checkbox"
-                        checked={acknowledged.has(group.kind)}
-                        onChange={() => toggle(group.kind)}
-                      />
-                      <span>
-                        <span className={styles.cautionHead}>{group.headline}</span>
-                        {plan.ready > 1 && (
-                          <span className={styles.cautionCount}>
-                            {' '}
-                            Applies to {group.count} of {plan.ready}.
-                          </span>
-                        )}
-                        <span className={styles.cautionAccept}> I understand, move it anyway.</span>
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
-              )}
-
-              <section className={styles.where}>
-                <h3 className={styles.sectionTitle}>Where it goes</h3>
-                {plan.drawers.map((drawer) => (
-                  <p key={drawer} className={`${styles.path} selectable`}>
-                    {drawer}
-                  </p>
-                ))}
-                {plan.drawers.length > 1 && (
-                  <p className={styles.restore}>
-                    Everything stays on the drive it is on, so nothing is copied from one to another.
-                  </p>
-                )}
-                {restoreLines(plan).map((line) => (
-                  <p key={line} className={styles.restore}>
-                    {line}
-                  </p>
-                ))}
-              </section>
-            </>
-          )}
-        </div>
-
-        <footer className={styles.actions}>
-          <button data-autofocus className={styles.action} onClick={closeReview}>
+    <Sheet
+      about="review"
+      title="Review this cleanup"
+      summary={plan ? summary(plan) : 'Checking exactly what would move…'}
+      onClose={closeReview}
+      footer={
+        <>
+          <Button data-autofocus onClick={closeReview}>
             {plan && plan.ready === 0 ? 'Close' : 'Cancel'}
-          </button>
+          </Button>
           {again.length > 0 && (
-            <button className={styles.action} onClick={() => void reviewAgain(again)}>
-              Look again
-            </button>
+            <Button onClick={() => void reviewAgain(again)}>Check again</Button>
           )}
           {plan && plan.ready > 0 && (
-            <button
-              className={`${styles.action} ${styles.primary}`}
-              data-application={plan.items.some(
-                (i) => i.status === 'ready' && i.impact === 'application_install',
-              )}
+            <Button
+              kind="primary"
               disabled={!canConfirm(plan, acknowledged)}
               onClick={() => void confirmReview([...acknowledged])}
             >
               {confirmLabel(plan)}
-            </button>
+            </Button>
           )}
-        </footer>
-      </section>
-    </>
+        </>
+      }
+    >
+      {plan && (
+        <>
+          <ul className={sheet.items}>
+            {/* What will not move, and why, comes first: it is the part that
+                differs from what was asked for. */}
+            {[...plan.items.filter(stays), ...plan.items.filter((i) => !stays(i))].map((item) => (
+              <Item
+                key={`${item.finding_id}-${item.path}`}
+                item={item}
+                brief={plan.items.length > 3}
+              />
+            ))}
+          </ul>
+
+          {plan.cautions.length > 0 && (
+            <fieldset className={sheet.group}>
+              <legend>Confirm before moving</legend>
+              {plan.cautions.map((group) => (
+                <label key={group.kind} className={sheet.accept}>
+                  <input
+                    type="checkbox"
+                    className={controls.tick}
+                    checked={acknowledged.has(group.kind)}
+                    onChange={() => toggle(group.kind)}
+                  />
+                  <span>
+                    {group.headline}{' '}
+                    <span>
+                      {plan.ready > 1 && `Applies to ${group.count} of ${plan.ready}. `}I understand,
+                      move it anyway.
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+
+          <section className={sheet.group}>
+            <h3>Where it goes</h3>
+            {plan.drawers.map((folder) => (
+              <p key={folder} className={`${sheet.path} selectable`}>
+                {folder}
+              </p>
+            ))}
+            {plan.drawers.length > 1 && (
+              <p>Everything stays on its own drive, so nothing is copied from one to another.</p>
+            )}
+            {restoreLines(plan).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </section>
+        </>
+      )}
+    </Sheet>
   )
 }
 
 function summary(plan: MovePlan): string {
   const refused = plan.items.filter((i) => i.status === 'refused').length
   if (plan.ready === 0) {
-    return refused === 1 ? 'This one cannot move. Here is why.' : 'None of these can move. Here is why.'
+    return refused === 1
+      ? 'This cannot be moved. The reason is below.'
+      : 'None of these can be moved. The reasons are below.'
   }
-  const what = plan.ready === 1 ? 'One thing' : `${plan.ready} things`
-  const tail = refused > 0 ? ` ${refused} will stay where ${refused === 1 ? 'it is' : 'they are'}.` : ''
-  return `${what}, ${bytes(plan.ready_bytes)}, would go to the Drawer.${tail}`
+  const tail =
+    refused > 0 ? ` ${refused} will stay where ${refused === 1 ? 'it is' : 'they are'}.` : ''
+  return `${count(plan.ready, 'item')}, ${bytes(plan.ready_bytes)}, will move to quarantine.${tail}`
 }
 
 const stays = (item: PlannedItem) => item.status !== 'ready'
 
 /**
  * One thing that would move. In a long list only what it is and what it costs
- * are on the page; the exact place and the reasons are one click away.
+ * are in sight; the exact place and the reasons are one click away.
  */
 function Item({ item, brief }: { item: PlannedItem; brief: boolean }) {
   const why = (
     <>
-      {item.path && <p className={`${styles.path} selectable`}>{item.path}</p>}
+      {item.path && <p className={`${sheet.path} selectable`}>{item.path}</p>}
       {item.pieces.length > 0 && (
-        <p className={`${styles.path} selectable`}>
+        <p className={`${sheet.path} selectable`}>
           {item.pieces.join(', ')}
           {item.contains !== null &&
             item.contains > item.pieces.length &&
@@ -189,21 +163,27 @@ function Item({ item, brief }: { item: PlannedItem; brief: boolean }) {
     </>
   )
   return (
-    <li className={styles.item} data-status={item.status}>
-      <div className={styles.itemHead}>
-        <span className={styles.itemName}>{item.display_name}</span>
-        <span className={styles.itemSize}>{atLeast(item.size, item.size_is_lower_bound === true)}</span>
-      </div>
-      {stays(item) && item.note && <p className={styles.note}>{item.note}</p>}
-      <p className={styles.shape}>
-        {shapeLine(item)} {item.cost ?? `${IMPACT_WORDS[item.impact]}.`}
+    <li data-stays={stays(item) || undefined}>
+      <p className={sheet.line}>
+        <span>{item.display_name}</span>
+        <span>{atLeast(item.size, item.size_is_lower_bound === true)}</span>
+      </p>
+      {stays(item) && item.note && (
+        <p className={sheet.why}>
+          <Prose>{item.note}</Prose>
+        </p>
+      )}
+      <p className={sheet.small}>
+        {shapeLine(item)} <Prose>{item.cost ?? `${IMPACT_WORDS[item.impact]}.`}</Prose>
       </p>
       {item.status === 'ready' && item.cautions.length > 0 && (
-        <p className={styles.itemCautions}>{item.cautions.map((c) => c.detail).join(' ')}</p>
+        <p className={sheet.warn}>
+          <Prose>{item.cautions.map((c) => c.detail).join(' ')}</Prose>
+        </p>
       )}
       {brief ? (
-        <details className={styles.more}>
-          <summary>Where and why</summary>
+        <details className={sheet.more}>
+          <summary>Location and reasons</summary>
           {why}
         </details>
       ) : (
@@ -220,10 +200,10 @@ function Reasons({ item }: { item: PlannedItem }) {
   ]
   if (shown.length === 0) return null
   return (
-    <ul className={styles.reasons}>
+    <ul className={sheet.reasons}>
       {shown.map((r) => (
         <li key={r.summary} data-negative={r.negative}>
-          <span aria-hidden="true">{r.negative ? '✗' : '✓'}</span> {r.summary}
+          <Prose>{r.summary}</Prose>
         </li>
       ))}
     </ul>

@@ -556,7 +556,7 @@ fn something_only_partly_removed_never_looks_whole_again() {
     flag("uchg");
     let failed = b.drawer.purge(&record.id, 2000).unwrap_err();
     assert!(
-        failed.to_string().contains("still in the Drawer"),
+        failed.to_string().contains("still in quarantine"),
         "{failed}"
     );
     assert_eq!(b.status(&record.id), QuarantineStatus::Removing);
@@ -565,7 +565,7 @@ fn something_only_partly_removed_never_looks_whole_again() {
     let gone = b.store.released_bytes().unwrap();
     assert_eq!(gone, old.size - PIECE as u64, "and what went is on record");
     let refused = b.drawer.restore(&record.id, 2000).unwrap_err();
-    assert!(refused.to_string().contains("already gone"), "{refused}");
+    assert!(refused.to_string().contains("already removed"), "{refused}");
     // Starting again changes nothing about that.
     b.drawer.reconcile(2000).unwrap();
     assert_eq!(b.status(&record.id), QuarantineStatus::Removing);

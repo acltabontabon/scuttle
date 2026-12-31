@@ -504,8 +504,8 @@ fn a_first_check_with_enough_new_findings_has_something_to_say() {
     match background::check(&state, NOW, 60).expect("a check should run") {
         background::Conclusion::Worth { found, title, body } => {
             assert!(found >= 3);
-            assert_eq!(title, "A few things turned up.");
-            assert!(body.contains("worth a look"));
+            assert_eq!(title, "New files to review");
+            assert!(body.contains("to review"));
             // The one thing a lock screen must never show.
             assert!(!body.contains(".dmg"), "{body}");
             assert!(!body.contains('/'), "{body}");

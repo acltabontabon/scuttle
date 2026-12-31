@@ -68,7 +68,7 @@ pub fn only_noticed(finding: &CleanupCandidate) -> bool {
 }
 
 impl Totals {
-    fn of<'a>(findings: impl Iterator<Item = &'a CleanupCandidate>) -> Totals {
+    pub(crate) fn of<'a>(findings: impl Iterator<Item = &'a CleanupCandidate>) -> Totals {
         let mut by: [Vec<&CleanupCandidate>; 4] = Default::default();
         for finding in findings {
             by[match level_of(finding) {
@@ -307,7 +307,7 @@ fn trade_off(items: &[CleanupCandidate]) -> Option<String> {
 
 /// The name of the drive something is on, unless home is on it too.
 #[cfg(not(windows))]
-fn drive_of(path: &Path, home: &Path) -> Option<String> {
+pub(crate) fn drive_of(path: &Path, home: &Path) -> Option<String> {
     let named = |path: &Path| {
         let mut parts = path.strip_prefix("/Volumes").ok()?.components();
         Some(parts.next()?.as_os_str().to_string_lossy().into_owned())
@@ -316,7 +316,7 @@ fn drive_of(path: &Path, home: &Path) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn drive_of(path: &Path, home: &Path) -> Option<String> {
+pub(crate) fn drive_of(path: &Path, home: &Path) -> Option<String> {
     use std::path::{Component, Prefix};
     let letter = |path: &Path| match path.components().next()? {
         Component::Prefix(prefix) => match prefix.kind() {

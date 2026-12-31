@@ -1,0 +1,66 @@
+.panel {
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-large);
+  background: var(--surface);
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  margin-bottom: var(--s3);
+}
+.phase {
+  font-weight: 600;
+}
+.area {
+  margin-top: 1px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--t-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.head > div {
+  min-width: 0;
+}
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s8);
+  margin-top: var(--s3);
+}
+.figures dt {
+  color: var(--text-3);
+  font-size: var(--t-small);
+}
+.figures dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.latest {
+  margin-top: var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line);
+  font-size: var(--t-small);
+}
+.latest li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  height: 24px;
+}
+.latest svg {
+  color: var(--text-3);
+}
+.latest span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.latest span:last-child {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}

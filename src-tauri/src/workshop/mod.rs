@@ -32,6 +32,7 @@ mod known;
 mod launchers;
 mod litter;
 mod native;
+pub mod projects;
 mod python;
 mod stores;
 mod web;
@@ -60,6 +61,7 @@ pub use known::{
     agent_behind, checkouts_of_agents, places as known_places, recognise as recognise_known, Known,
 };
 pub use native::derived_data;
+pub use projects::{at_work, Project, Survey, Worker, WorkerKind};
 pub use stores::tool_folders;
 
 use crate::clock::DAY;
@@ -885,13 +887,27 @@ pub fn kinds_of(place: &Place, look: &Look<'_>) -> Vec<&'static str> {
                 .iter()
                 .any(|g| json.get(g).and_then(|g| g.get(name)).is_some())
         };
-        kinds.push(
-            if place.file("tsconfig.json").is_some() || uses("typescript") {
-                "TypeScript"
-            } else {
-                "JavaScript"
-            },
-        );
+        // The first of these is what the project is; the rest it is made with.
+        const FRAMEWORKS: [(&str, &str); 10] = [
+            ("turbo", "Turborepo"),
+            ("next", "Next.js"),
+            ("nuxt", "Nuxt"),
+            ("@sveltejs/kit", "SvelteKit"),
+            ("astro", "Astro"),
+            ("@angular/core", "Angular"),
+            ("@remix-run/react", "Remix"),
+            ("expo", "Expo"),
+            ("react-native", "React Native"),
+            ("electron", "Electron"),
+        ];
+        let named = FRAMEWORKS.iter().filter(|(package, _)| uses(package));
+        let before = kinds.len();
+        kinds.extend(named.map(|(_, name)| *name));
+        if place.file("tsconfig.json").is_some() || uses("typescript") {
+            kinds.push("TypeScript");
+        } else if kinds.len() == before {
+            kinds.push("JavaScript");
+        }
         if uses("three") || uses("@react-three/fiber") {
             kinds.push("Three.js");
         }

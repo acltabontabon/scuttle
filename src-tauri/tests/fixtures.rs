@@ -70,7 +70,11 @@ pub fn moved(state: &AppState, request: MoveRequest) -> Moved {
 
 /// Everything Scuttle suggests, in one pile or all of them.
 pub fn sweep(category: Option<Category>) -> MoveRequest {
-    MoveRequest::Confident { category }
+    MoveRequest::Confident {
+        category,
+        profile: None,
+        only: None,
+    }
 }
 
 /// A selection somebody made, with every caution accepted.
@@ -79,6 +83,7 @@ pub fn chosen(ids: &[String]) -> MoveRequest {
         ids: ids.to_vec(),
         retry: false,
         acknowledged: CautionKind::ALL.to_vec(),
+        profile: None,
     }
 }
 

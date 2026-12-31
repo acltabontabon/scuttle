@@ -1,0 +1,199 @@
+/*
+ * Lists with columns. Each list says what its columns are in `--cols`; the
+ * head and every row lay themselves out by the same line.
+ *
+ * `optional` columns go when the details are open beside the list or the
+ * window is narrow. What they say is in the details as well.
+ */
+
+.head,
+.row {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  column-gap: var(--s3);
+  padding: 0 var(--s4) 0 var(--s5);
+}
+
+.head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 30px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--text-3);
+  font-size: var(--t-micro);
+  font-weight: 500;
+}
+.head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  height: 22px;
+  white-space: nowrap;
+}
+.head button:hover {
+  color: var(--text);
+}
+.head button[data-sorted] {
+  color: var(--text);
+}
+.head button svg {
+  transition: transform var(--fast) var(--ease);
+}
+.head button[data-sorted='up'] svg {
+  transform: rotate(180deg);
+}
+
+.row {
+  position: relative;
+  min-height: 46px;
+  border-bottom: 1px solid var(--line);
+}
+.row:hover {
+  background: var(--hover);
+}
+.row[data-picked] {
+  background: var(--accent-soft);
+}
+.row[data-open] {
+  background: var(--pressed);
+}
+.row[data-inside] {
+  min-height: 36px;
+  background: var(--sunken);
+}
+.row[data-inside]:hover {
+  background: linear-gradient(var(--hover), var(--hover)), var(--sunken);
+}
+.row[data-inside][data-picked] {
+  background: var(--accent-soft);
+}
+.row[data-inside][data-open] {
+  background: linear-gradient(var(--pressed), var(--pressed)), var(--sunken);
+}
+
+/* The chevron and what it belongs to, close together. */
+.lead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.twist {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 24px;
+  margin-left: -4px;
+  flex: none;
+  border-radius: var(--r-small);
+  color: var(--text-3);
+}
+.twist:hover {
+  color: var(--text);
+}
+.twist svg {
+  transition: transform var(--fast) var(--ease);
+}
+.twist[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  flex: none;
+  margin-right: 5px;
+  color: var(--text-3);
+}
+
+/* The name is the button that opens the row; it covers all of it. */
+.main {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+}
+.main::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.main:focus-visible {
+  outline: none;
+}
+.main:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--r-small);
+}
+.name,
+.sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name {
+  font-weight: 500;
+}
+.row[data-inside] .name {
+  font-weight: 400;
+}
+.sub {
+  color: var(--text-3);
+  font-size: var(--t-small);
+  line-height: 1.4;
+}
+
+/* Whatever else can be pressed lies on top of that button. */
+.row > *:not(.lead),
+.twist {
+  position: relative;
+  z-index: 1;
+}
+.cell,
+.number {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--t-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.number[data-strong] {
+  color: var(--text);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.number[data-none] {
+  color: var(--text-off);
+}
+.right {
+  justify-self: end;
+}
+
+.end {
+  padding: var(--s4) var(--s5) var(--s8);
+  color: var(--text-3);
+  font-size: var(--t-small);
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3) var(--s5);
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.toolbar > .gap {
+  flex: 1;
+}

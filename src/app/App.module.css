@@ -1,143 +1,163 @@
 .shell {
-  position: relative;
-  z-index: 1;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
 }
 
-/* Keep a generous native drag strip around the navigation controls. */
-.bar {
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+}
+/* The window is moved by this, and on macOS its buttons sit in it. */
+.top {
+  height: var(--titlebar);
+  flex: none;
+}
+.brand {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--step);
-  padding: 0 var(--room);
-  min-height: 76px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--paper-raised);
-  -webkit-app-region: drag;
-  app-region: drag;
+  gap: 9px;
+  padding: 0 var(--s4);
+  height: 34px;
+  flex: none;
+  font-size: var(--t-lead);
+  font-weight: 600;
+  letter-spacing: -.01em;
+  pointer-events: none;
 }
-.bar[data-platform='macos'] { padding-left: 92px; }
-.wordmark {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--serif);
-  font-size: 24px;
-  letter-spacing: -0.04em;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
+.brand svg {
+  color: var(--accent-text);
 }
-.barRight { display: flex; align-items: center; gap: var(--step); }
+.sidebar[data-platform='windows'] .top {
+  height: var(--s2);
+}
+
 .nav {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--s3) var(--s2) var(--s2);
+  overflow-y: auto;
 }
-.navLink {
-  display: inline-flex;
+.nav button {
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 10px 13px;
-  border: 1px solid transparent;
-  border-radius: var(--round-soft);
-  font-size: var(--type-small);
+  gap: 9px;
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--s2);
+  flex: none;
+  border-radius: var(--r);
+  color: var(--text-2);
+}
+.nav button + button {
+  margin-top: 1px;
+}
+.nav button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.nav button[aria-current='page'] {
+  background: var(--pressed);
+  color: var(--text);
   font-weight: 500;
-  color: var(--ink-soft);
-  transition: background var(--quick), color var(--quick);
 }
-.navLink:hover { background: var(--paper-deep); color: var(--ink); }
-.navLink[aria-current='page'] {
-  color: var(--ink);
-  background: var(--paper-deep);
-  border-color: var(--rule);
+.nav button > svg {
+  color: var(--text-3);
 }
-.navCount {
-  display: inline-grid;
-  place-items: center;
-  min-width: 19px;
-  height: 19px;
-  padding: 0 4px;
-  border-radius: 5px;
-  font-size: var(--type-whisper);
-  background: var(--honey-soft);
-  color: var(--ink);
+.nav button[aria-current='page'] > svg {
+  color: var(--accent-text);
 }
-@media (max-width: 760px) {
-  .bar { padding-inline: var(--step); flex-wrap: wrap; gap: 8px; padding-block: 12px; }
-  .bar[data-platform='macos'] { padding-left: 92px; }
-  .barRight { flex-wrap: wrap; gap: 8px; }
-  .navLink { padding: 8px 10px; }
+.count {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--t-small);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.also {
+  margin: var(--s4) var(--s2) var(--s1);
+  color: var(--text-3);
+  font-size: var(--t-micro);
+  font-weight: 500;
+}
+.foot {
+  display: grid;
+  gap: var(--s1);
+  margin-top: auto;
+  padding-top: var(--s4);
+}
+
+/* Work that goes on whatever page is open. */
+.status {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: var(--s1);
+  padding: 8px 10px;
+  border-radius: var(--r);
+  font-size: var(--t-small);
+}
+.nav .status {
+  height: auto;
+}
+.status:is(button):hover {
+  background: var(--hover);
+}
+.status > span:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.status > span > :last-child:not(:first-child) {
+  color: var(--text-3);
 }
 
 .stage {
   position: relative;
-  overflow: hidden;
-  min-height: 0;
-}
-
-/* ---- the note: one line, bottom centre, never a notification ------------ */
-.note {
-  position: fixed;
-  left: 50%;
-  bottom: var(--gap);
-  z-index: 40;
   display: flex;
-  align-items: center;
-  gap: var(--step);
-  max-width: min(620px, calc(100vw - var(--air)));
-  padding: 11px var(--step);
-  background: var(--paper-raised);
-  color: var(--ink);
-  border: var(--hair) solid var(--rule);
-  border-radius: var(--round-soft);
-  box-shadow: var(--lift-held);
-  font-size: var(--type-body);
-  transform: translate(-50%, 0);
-  animation: noteIn var(--normal) var(--settle);
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas);
 }
-
-.note[data-tone='warn'] {
-  border-color: var(--clay);
-  background: var(--clay-soft);
-}
-
-.noteText {
+.stage > main {
   flex: 1;
   min-width: 0;
 }
 
-.noteAction {
-  flex: none;
-  font-size: var(--type-small);
-  color: var(--ink);
-  border-bottom: var(--hair) solid var(--honey);
-  padding-bottom: 1px;
+/* One line, at the foot of the page, and gone again. */
+.note {
+  position: fixed;
+  left: calc(50% + var(--sidebar-width) / 2);
+  bottom: 68px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  max-width: min(560px, calc(100vw - var(--sidebar-width) - 48px));
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--r-large);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  line-height: 1.45;
+  transform: translateX(-50%);
+  animation: arrive var(--base) var(--ease);
 }
-
-.noteDismiss {
-  flex: none;
-  color: var(--ink-faint);
-  font-size: var(--type-read);
-  line-height: 1;
+.note > svg {
+  color: var(--warn-text);
 }
-
-.noteDismiss:hover {
-  color: var(--ink);
+.note p {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px 2px 0;
 }
-
-@keyframes noteIn {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 14px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
+@keyframes arrive {
+  from { opacity: 0; transform: translate(-50%, 6px); }
 }

@@ -1,0 +1,78 @@
+.content {
+  display: grid;
+  gap: var(--s6);
+  max-width: 960px;
+  padding: var(--s6) var(--s6) var(--s10);
+}
+.headline {
+  font-size: var(--t-title);
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+.aside {
+  margin-top: 4px;
+  max-width: 560px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+.section h2 {
+  margin-bottom: var(--s2);
+}
+.section > p {
+  margin-bottom: var(--s3);
+  color: var(--text-2);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+
+/* One hue, because these are all the same kind of thing: folders by size. */
+.rows {
+  border-top: 1px solid var(--line);
+}
+.rows li {
+  border-bottom: 1px solid var(--line);
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr) 128px;
+  align-items: center;
+  gap: var(--s4);
+  width: 100%;
+  min-height: 34px;
+}
+button.row:hover {
+  background: var(--hover);
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name small {
+  color: var(--text-3);
+  font-size: var(--t-small);
+}
+.gauge {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+.gauge span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  background: var(--bar-used);
+}
+.gauge[data-worth] span {
+  background: var(--bar-recommended);
+}
+.value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.foot {
+  color: var(--text-3);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}

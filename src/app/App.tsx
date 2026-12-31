@@ -1,68 +1,129 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect } from 'react'
 
-import { Organization, OrganizationHistory } from '@/features/organization/Organization'
+import { Button, IconButton } from '@/components/ui'
+import { Cleanup } from '@/features/cleanup/Cleanup'
 import { Detail } from '@/features/detail/Detail'
-import { MoveIndicator } from '@/features/move/MoveIndicator'
+import { Developer } from '@/features/developer/Developer'
+import { History } from '@/features/history/History'
+import { MoveSummary } from '@/features/move/MoveSummary'
 import { Review } from '@/features/move/Review'
-import { Findings } from '@/features/findings/Findings'
-import { Drawer } from '@/features/quarantine/Drawer'
+import { Organization, OrganizationHistory } from '@/features/organization/Organization'
+import { Overview } from '@/features/overview/Overview'
+import { Quarantine } from '@/features/quarantine/Quarantine'
 import { Removal } from '@/features/quarantine/Removal'
-import { Rummage } from '@/features/rummage/Rummage'
 import { Settings } from '@/features/settings/Settings'
-import { Space } from '@/features/space/Space'
-import { UpdateChip } from '@/features/updates/UpdateChip'
-import { platform } from '@/lib/platform'
-import { Mark } from '@/visuals/Mark'
+import { Storage } from '@/features/storage/Storage'
+import { UpdatePanel } from '@/features/updates/UpdateChip'
+import { useUpdates } from '@/features/updates/UpdateProvider'
 import { Icon } from '@/visuals/Icon'
+
+import { useShortcuts } from './shortcuts'
+import { Sidebar } from './Sidebar'
 import { useStore, type View } from './store'
 
 import styles from './App.module.css'
 
-/**
- * Scan, Drawer and Settings are always reachable. Findings and Space become
- * useful after the first rummage.
- */
-const NAV: { view: View; label: string; available: (state: NavState) => boolean }[] = [
-  { view: { name: 'home' }, label: 'Scan', available: () => true },
-  { view: { name: 'findings' }, label: 'Findings', available: (s) => s.hasRummaged },
-  { view: { name: 'drawer' }, label: 'Drawer', available: () => true },
-  { view: { name: 'space' }, label: 'Space', available: (s) => s.hasRummaged },
-  { view: { name: 'settings' }, label: 'Settings', available: () => true },
-]
-
-interface NavState {
-  hasRummaged: boolean
-  heldCount: number
-  moving: boolean
-}
-
 export function App() {
   const store = useStore()
-  const { settings, findings, drawer, space, view, go, note, dismissNote, refreshDrawer, refreshSpace } =
-    store
+  const { settings, view, detail, note, dismissNote } = store
+  const { panelOpen } = useUpdates()
+  useShortcuts(store)
+  useLook(settings?.appearance, settings?.reduced_motion === true)
 
-  // Appearance and motion are applied to the document root so CSS can do the
-  // rest without any component knowing about themes.
+  return (
+    <div className={styles.shell}>
+      <Sidebar />
+      <div className={styles.stage} data-aside={detail ? '' : undefined}>
+        <main>
+          <Shown view={view} />
+        </main>
+        <Detail />
+      </div>
+
+      {store.moveDetailsOpen && <MoveSummary />}
+      {panelOpen && <UpdatePanel />}
+      <Review />
+      <Removal />
+
+      {store.quitting ? (
+        <div className={styles.note} role="status">
+          <p>
+            Finishing before Scuttle quits. It stops at the next file and records what has moved;
+            all of that can be restored next time.
+          </p>
+        </div>
+      ) : (
+        note && (
+          <div className={styles.note} role="status" key={note.id}>
+            {note.tone === 'warn' && <Icon name="warning" />}
+            <p>{note.text}</p>
+            {note.actions?.map((action) => (
+              <Button
+                key={action.label}
+                onClick={() => {
+                  dismissNote()
+                  action.run()
+                }}
+              >
+                {action.label}
+              </Button>
+            ))}
+            <IconButton icon="close" label="Dismiss" onClick={dismissNote} />
+          </div>
+        )
+      )}
+    </div>
+  )
+}
+
+function Shown({ view }: { view: View }) {
+  switch (view.name) {
+    case 'overview':
+      return <Overview />
+    case 'developer':
+      return <Developer key={view.project} {...(view.project ? { project: view.project } : {})} />
+    case 'cleanup':
+      return (
+        <Cleanup
+          key={`${view.category ?? ''}:${view.level ?? ''}`}
+          {...(view.category ? { category: view.category } : {})}
+          {...(view.level ? { level: view.level } : {})}
+        />
+      )
+    case 'quarantine':
+      return <Quarantine />
+    case 'history':
+      return <History />
+    case 'storage':
+      return <Storage />
+    case 'organize':
+      return <Organization key={view.kind} {...(view.kind ? { kind: view.kind } : {})} />
+    case 'organization_history':
+      return <OrganizationHistory />
+    case 'settings':
+      return <Settings key={view.section} {...(view.section ? { section: view.section } : {})} />
+  }
+}
+
+/**
+ * Theme and motion are put on the document, so that styles do the rest and no
+ * component has to know about them. Nothing moves in a window nobody sees:
+ * with background mode on, closing it only hides it.
+ */
+function useLook(appearance: string | undefined, still: boolean) {
   useEffect(() => {
     const root = document.documentElement
-    if (settings?.appearance && settings.appearance !== 'system') {
-      root.setAttribute('data-theme', settings.appearance)
-    } else {
-      root.removeAttribute('data-theme')
-    }
-    if (settings?.reduced_motion === true) root.setAttribute('data-motion', 'still')
+    if (appearance === 'light' || appearance === 'dark') root.setAttribute('data-theme', appearance)
+    else root.removeAttribute('data-theme')
+    if (still) root.setAttribute('data-motion', 'still')
     else root.removeAttribute('data-motion')
-  }, [settings?.appearance, settings?.reduced_motion])
+    // Everything changes colour at once here, so nothing fades into its own.
+    root.setAttribute('data-switching', '')
+    void root.offsetWidth
+    const done = window.setTimeout(() => root.removeAttribute('data-switching'), 50)
+    return () => window.clearTimeout(done)
+  }, [appearance, still])
 
-  /*
-   * Stop the decorative loops while nobody is looking at them.
-   *
-   * With background mode on, closing the window hides it rather than
-   * destroying it, so the mascot would otherwise go on breathing behind the
-   * menu bar. Scheduling and scan coordination live in Rust and are not
-   * affected by this either way — this is only about not compositing frames
-   * nobody can see.
-   */
   useEffect(() => {
     const root = document.documentElement
     const apply = () => {
@@ -76,140 +137,4 @@ export function App() {
       root.removeAttribute('data-window')
     }
   }, [])
-
-  // The drawer count is worth knowing without opening it; nothing else is.
-  // Depending on `store` here would re-run this on every progress event,
-  // since the store's identity changes with the scan state.
-  useEffect(() => {
-    if (drawer === null) void refreshDrawer()
-  }, [drawer, refreshDrawer])
-
-  /*
-   * Measure the volume in the background, once, as soon as Space is reachable
-   * at all.
-   *
-   * `api.space()` walks the disk, and nothing was started until the moment
-   * someone clicked Space — so the first visit always paid for the whole
-   * measurement with a blank screen and a "Measuring…" line. Doing it here
-   * costs nobody anything: no view is waiting on it, and by the time the tab
-   * is clicked the answer is usually already in the store.
-   */
-  useEffect(() => {
-    if (findings?.has_rummaged !== true || space !== null) return
-    void refreshSpace()
-  }, [findings, space, refreshSpace])
-
-  const navState: NavState = {
-    hasRummaged: findings?.has_rummaged === true,
-    heldCount: drawer?.items.length ?? 0,
-    moving: store.moving,
-  }
-  const heldCount = navState.heldCount
-  const sections = NAV.filter((item) => item.available(navState))
-
-  const stage = useMemo(() => {
-    switch (view.name) {
-      case 'home':
-        return <Rummage />
-      case 'findings':
-        return <Findings category={view.category} level={view.level} />
-      case 'organize':
-        return <Organization key={view.kind} kind={view.kind} />
-      case 'organization_history':
-        return <OrganizationHistory />
-      case 'drawer':
-        return <Drawer />
-      case 'space':
-        return <Space />
-      case 'settings':
-        return <Settings />
-    }
-  }, [view])
-
-  return (
-    <div className={styles.shell}>
-      {/*
-        `data-tauri-drag-region` is what actually makes this strip drag the
-        window. The CSS `app-region` property it used to rely on is a
-        Chromium extension despite its `-webkit-` prefix, and macOS runs this
-        application in WKWebView, where it does nothing at all — so the title
-        bar was hidden and the window could not be moved.
-
-        Tauri hands a mousedown to the native window only when the event's
-        own target carries the attribute, so the wordmark and the nav links
-        below stay clickable without any opt-out of their own.
-      */}
-      <header data-tauri-drag-region className={styles.bar} data-platform={platform()}>
-        <button
-          className={styles.wordmark}
-          onClick={() => go({ name: 'home' })}
-          aria-label="Scuttle, back to the beginning"
-        >
-          <Mark size={24} />
-          Scuttle
-        </button>
-
-        <div className={styles.barRight}>
-          {/* Work in progress, and work that left something to look at, wherever you are. */}
-          <MoveIndicator />
-          {/* Only when there is something about updating worth knowing. */}
-          <UpdateChip />
-          {sections.length > 0 && (
-          <nav className={styles.nav} aria-label="Sections">
-            {sections.map(({ view: target, label }) => (
-              <button
-                key={label}
-                className={styles.navLink}
-                aria-current={view.name === target.name || (['organize', 'organization_history'].includes(view.name) && target.name === 'findings') ? 'page' : undefined}
-                onClick={() => go(target)}
-              >
-                <Icon name={target.name === 'home' ? 'scan' : target.name === 'organize' || target.name === 'organization_history' ? 'findings' : target.name} size={16} />
-                {label}
-                {target.name === 'drawer' && heldCount > 0 && (
-                  <span className={styles.navCount}>{heldCount}</span>
-                )}
-              </button>
-            ))}
-          </nav>
-          )}
-        </div>
-      </header>
-
-      <main className={styles.stage}>{stage}</main>
-
-      <Detail />
-      <Review />
-      <Removal />
-
-      {store.quitting && (
-        <div className={styles.note} data-tone="plain" role="status">
-          <span className={styles.noteText}>
-            Finishing safely before quitting. Scuttle stops at the next file, settles the Drawer,
-            and then closes. Anything that already moved can be put back next time.
-          </span>
-        </div>
-      )}
-
-      {note && (
-        <div className={styles.note} data-tone={note.tone} role="status" key={note.id}>
-          <span className={styles.noteText}>{note.text}</span>
-          {note.actions?.map((action) => (
-            <button
-              key={action.label}
-              className={styles.noteAction}
-              onClick={() => {
-                dismissNote()
-                action.run()
-              }}
-            >
-              {action.label}
-            </button>
-          ))}
-          <button className={styles.noteDismiss} onClick={dismissNote} aria-label="Dismiss">
-            ×
-          </button>
-        </div>
-      )}
-    </div>
-  )
 }

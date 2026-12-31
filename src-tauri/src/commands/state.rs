@@ -15,6 +15,7 @@ use crate::scanning::{
     self, CleanupObserver, Phase, Progress, ScanContext, ScanObserver, ScanOptions, ScanSummary,
 };
 use crate::space::SpaceOverview;
+use crate::storage::sessions::{Action, Problem, Source};
 use crate::storage::{ScanKind, Settings, Store};
 use crate::{Result, ScuttleError};
 
@@ -71,6 +72,9 @@ struct Inner {
     dependency_cache_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Who, if anyone, is changing files or the Drawer right now.
     gate: Mutex<Option<GateHold>>,
+    /// The same gate, between processes. Held exactly as long as `gate` is.
+    lock: super::lock::ProcessLock,
+    at_a_terminal: AtomicBool,
     /// The move in progress, and the last one's outcome.
     jobs: Mutex<super::moves::JobBook>,
     organization: crate::organization::Runtime,
@@ -147,20 +151,24 @@ pub enum Operation {
     /// committed until the process is replaced or the install fails, so that
     /// nothing which changes files can start underneath it.
     Update,
+    /// Another Scuttle is at it: the application, or a command in a terminal.
+    /// What exactly it is doing is not known here.
+    Elsewhere,
 }
 
 impl Operation {
     pub(crate) fn doing(&self) -> &'static str {
         match self {
-            Operation::Scan => "looking around",
+            Operation::Scan => "scanning",
             Operation::Organize => "organizing files",
-            Operation::Move => "moving files into the Drawer",
-            Operation::Restore => "putting something back",
-            Operation::Remove => "removing things from the Drawer",
+            Operation::Move => "moving files to quarantine",
+            Operation::Restore => "restoring files",
+            Operation::Remove => "removing items from quarantine",
             Operation::Refresh => "reviewing findings again",
-            Operation::Sweep => "tidying the Drawer",
+            Operation::Sweep => "removing expired items from quarantine",
             Operation::Decide => "updating the findings",
             Operation::Update => "getting ready to update",
+            Operation::Elsewhere => "in another window or terminal",
         }
     }
 }
@@ -181,6 +189,7 @@ impl Drop for OperationGuard {
     fn drop(&mut self) {
         let mut gate = self.state.lock_gate();
         if gate.as_ref().is_some_and(|hold| hold.id == self.id) {
+            self.state.inner.lock.release();
             *gate = None;
         }
     }
@@ -256,6 +265,7 @@ impl AppState {
     pub fn new(platform: Arc<dyn PlatformService>) -> Result<AppState> {
         let (store, damaged) = Store::open_or_start_over(&platform.data_dir().join("scuttle.db"))?;
         let store = Arc::new(store);
+        let lock = super::lock::ProcessLock::in_folder(&platform.data_dir());
         std::fs::create_dir_all(platform.quarantine_root())?;
         if damaged.is_some() {
             for drive in platform.other_drives() {
@@ -293,6 +303,8 @@ impl AppState {
                 reach: Mutex::new(reach),
                 dependency_cache_cancel: Mutex::new(None),
                 gate: Mutex::new(None),
+                lock,
+                at_a_terminal: AtomicBool::new(false),
                 jobs: Mutex::new(super::moves::JobBook::default()),
                 organization: Default::default(),
                 window_visible: AtomicBool::new(false),
@@ -307,7 +319,7 @@ impl AppState {
         if state.started_over() {
             let drives = state.platform().other_drives();
             let found = state.quarantine()?.readopt(&drives)?;
-            tracing::info!(found, "accounted for what the drawer holds again");
+            tracing::info!(found, "accounted for what quarantine holds again");
         }
         Ok(state)
     }
@@ -458,6 +470,27 @@ impl AppState {
         // items already held by an older release. Holds still use the full
         // ActionContext guard; restore retains credentials/link protections.
         .with_protected(self.base_protected_paths()))
+    }
+
+    /// Understand and settle whatever a crash interrupted. False when another
+    /// Scuttle has the gate, so that nothing can be said to be interrupted.
+    pub fn settle_interrupted(&self) -> Result<bool> {
+        let _guard = match self.try_claim(Operation::Sweep) {
+            Ok(guard) => guard,
+            Err(_) => return Ok(false),
+        };
+        match self.quarantine()?.reconcile(super::now_unix()) {
+            Ok(report) if report.settled > 0 || report.orphan_cells > 0 => tracing::info!(
+                settled = report.settled,
+                attention = report.attention,
+                orphan_cells = report.orphan_cells,
+                "settled an interrupted move"
+            ),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "could not settle interrupted moves"),
+        }
+        crate::organization::reconcile(self)?;
+        Ok(true)
     }
 
     /// Register a new scan, refusing if one is already running.
@@ -615,6 +648,20 @@ impl AppState {
         })
     }
 
+    /// Everything done from here on is done by somebody at a terminal.
+    pub fn from_a_terminal(self) -> AppState {
+        self.inner.at_a_terminal.store(true, Ordering::Relaxed);
+        self
+    }
+
+    pub(super) fn source(&self) -> Source {
+        if self.inner.at_a_terminal.load(Ordering::Relaxed) {
+            Source::Cli
+        } else {
+            Source::App
+        }
+    }
+
     /// The claim itself, saying *who* is in the way rather than how to phrase
     /// it. The one place the gate is taken, so every caller — a move, a
     /// restore, an install — is serialised by the same mutex and none can slip
@@ -623,6 +670,11 @@ impl AppState {
         let mut gate = self.lock_gate();
         if let Some(hold) = gate.as_ref() {
             return Err(hold.operation);
+        }
+        // The same question to every other Scuttle: somebody may be cleaning
+        // up from a terminal while the window is open.
+        if !self.inner.lock.claim() {
+            return Err(Operation::Elsewhere);
         }
         let id = self.next_gate_id();
         *gate = Some(GateHold { id, operation });
@@ -872,6 +924,7 @@ impl AppState {
                 .widen_scan(scan_id, &reach.roots, &reach.build_folders)?;
             *self.lock_reach() = reach;
             self.store().save_candidates(scan_id, &outcome.candidates)?;
+            self.store().save_projects(scan_id, &outcome.projects)?;
             for key in &outcome.moot {
                 self.store().unignore(scanning::IgnoreKind::Kept, key)?;
             }
@@ -998,6 +1051,15 @@ impl AppState {
     /// Everything the last scan turned up and is still there, the way it is
     /// shown.
     pub fn findings(&self) -> Result<super::Findings> {
+        self.findings_through(None)
+    }
+
+    /// [`AppState::findings`], narrowed to what a profile covers. Every total
+    /// is of what is shown.
+    pub fn findings_through(
+        &self,
+        profile: Option<crate::profiles::Profile>,
+    ) -> Result<super::Findings> {
         let store = self.store();
         let Some(scan) = store.latest_scan()? else {
             return Ok(super::Findings {
@@ -1010,16 +1072,31 @@ impl AppState {
                 has_rummaged: false,
                 kind: ScanKind::Full,
                 cancelled: false,
+                duration_ms: 0,
+                projects: Vec::new(),
             });
         };
-        let candidates = store.candidates_for_scan(&scan.id)?;
+        let mut candidates = store.candidates_for_scan(&scan.id)?;
         let mut incomplete = scan.incomplete;
         if candidates.len() < store.findings_kept(&scan.id)? {
             incomplete
                 .push("Some of what was found could not be read back, so this is not all".into());
         }
+        if let Some(profile) = profile {
+            let lens = self.lens(profile)?;
+            candidates.retain(|candidate| lens.covers(candidate));
+        }
+        let home = self.platform().home_dir();
+        let results = crate::results::arrange(candidates, &home);
+        let ignores = store.ignore_set()?;
+        let mut projects = store.projects_of_scan(&scan.id)?;
+        projects.retain(|project| !ignores.sets_aside(&project.path));
+        let since = scan.finished_unix.unwrap_or(scan.started_unix);
+        let records = store.quarantined_since(since)?;
         Ok(super::Findings {
-            results: crate::results::arrange(candidates, &self.platform().home_dir()),
+            projects: super::overview::project_views(projects, &results, &records, since, &home),
+            results,
+            duration_ms: scan.duration_ms,
             scan_id: Some(scan.id),
             finished_unix: scan.finished_unix,
             files_seen: scan.files_seen,
@@ -1049,10 +1126,25 @@ impl AppState {
         let mut records = self.store().held_quarantine()?;
         records.retain(|record| ids.contains(&record.id));
         let total = records.len();
-        self.quarantine()?
-            .purge_these(records, super::now_unix(), &|done, bytes| {
-                told(super::RemovalProgress { done, total, bytes })
-            })
+        let mut session = self.begin_session(Action::Remove, None);
+        let outcome = self.quarantine()?.in_session(&session.id).purge_these(
+            records,
+            super::now_unix(),
+            &|done, bytes| told(super::RemovalProgress { done, total, bytes }),
+        )?;
+        if total > 0 {
+            session.failed = outcome.failed.len() as u64;
+            let problems = outcome
+                .failed
+                .iter()
+                .map(|failure| Problem {
+                    name: failure.display_name.clone(),
+                    message: failure.reason.clone(),
+                })
+                .collect();
+            self.end_session(session, problems);
+        }
+        Ok(outcome)
     }
 
     pub fn space_overview(&self) -> Result<SpaceOverview> {

@@ -97,6 +97,7 @@ fn select(ids: Vec<String>) -> MoveRequest {
         ids,
         retry: false,
         acknowledged: CautionKind::ALL.to_vec(),
+        profile: None,
     }
 }
 
@@ -565,6 +566,7 @@ fn a_review_names_exact_paths_and_moves_nothing() {
             ids: vec![master.id.clone(), folder.id.clone(), folder.id.clone()],
             retry: false,
             acknowledged: vec![],
+            profile: None,
         })
         .unwrap();
 
@@ -644,6 +646,7 @@ fn a_move_needs_its_cautions_acknowledged_and_then_goes_ahead() {
             ids: vec![id.clone()],
             retry: false,
             acknowledged: vec![],
+            profile: None,
         })
         .unwrap();
     assert!(plan
@@ -659,6 +662,7 @@ fn a_move_needs_its_cautions_acknowledged_and_then_goes_ahead() {
                 ids: vec![id.clone()],
                 retry: false,
                 acknowledged: vec![],
+                profile: None,
             },
             Arc::new(Collector::default()),
         )
@@ -680,6 +684,7 @@ fn a_move_needs_its_cautions_acknowledged_and_then_goes_ahead() {
                 ids: vec![id],
                 retry: false,
                 acknowledged,
+                profile: None,
             },
             Arc::new(Collector::default()),
         )
@@ -701,7 +706,11 @@ fn a_sweep_request_cannot_be_used_to_reach_what_needs_a_person() {
     scan(&state, options);
     let (_, worker) = state
         .spawn_move(
-            MoveRequest::Confident { category: None },
+            MoveRequest::Confident {
+                category: None,
+                profile: None,
+                only: None,
+            },
             Arc::new(Collector::default()),
         )
         .unwrap();

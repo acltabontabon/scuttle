@@ -1,5 +1,5 @@
 #!/bin/sh
-# Try the Drawer on real drives other than the one home is on.
+# Try quarantine on real drives other than the one home is on.
 #
 # Makes three small disk images in a temporary folder, mounts them there where
 # Finder does not show them, runs the tests that need them, and takes

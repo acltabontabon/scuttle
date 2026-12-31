@@ -21,6 +21,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::commands::{AppState, Operation, Priority};
+use crate::storage::sessions::{Action, Source};
 use crate::storage::{BackgroundState, ScanKind};
 
 pub use schedule::{Decision, Moment, Reason};
@@ -151,7 +152,7 @@ fn tick(state: &AppState, app: &tauri::AppHandle, launched_unix: i64) -> crate::
     }
 
     if let Decision::Skip(reason) = decision {
-        tracing::trace!(reason = ?reason, "not looking around");
+        tracing::trace!(reason = ?reason, "not scanning");
         return Ok(());
     }
 
@@ -161,9 +162,12 @@ fn tick(state: &AppState, app: &tauri::AppHandle, launched_unix: i64) -> crate::
 /// Expire drawer items whose time is up. Never touches anything flagged for
 /// attention — an interrupted move must be understood, not swept.
 pub(crate) fn sweep(state: &AppState) {
+    let mut session = state.begin_session(Action::Remove, None);
+    session.source = Source::Automatic;
     let Ok(quarantine) = state.quarantine() else {
         return;
     };
+    let quarantine = quarantine.in_session(&session.id);
     let turn = || {
         state
             .begin_operation_as(Operation::Sweep, Priority::Background)
@@ -171,8 +175,11 @@ pub(crate) fn sweep(state: &AppState) {
     };
     match quarantine.sweep_expired(crate::commands::now_unix(), turn) {
         Ok(0) => {}
-        Ok(count) => tracing::info!(count, "expired drawer items removed"),
-        Err(err) => tracing::warn!(error = %err, "could not tidy the drawer"),
+        Ok(count) => {
+            tracing::info!(count, "expired items removed from quarantine");
+            state.end_session(session, Vec::new());
+        }
+        Err(err) => tracing::warn!(error = %err, "could not remove expired items"),
     }
     let cutoff = crate::commands::now_unix() - schedule::NOTICE_MEMORY;
     let _ = state.store().prune_notices(cutoff);

@@ -24,6 +24,7 @@ use crate::quarantine::RestoreOutcome;
 use crate::safety::{ActionContext, Bidding};
 use crate::scanning::measure::{measure, Effort};
 use crate::scanning::{self, snapshot, walk};
+use crate::storage::sessions::{Action, Problem};
 use crate::{Result, ScuttleError};
 
 /// What just went to the Drawer, or came back from it.
@@ -62,8 +63,10 @@ impl AppState {
     /// Put things back where they came from. They are findings again, and
     /// whatever they were taken out of is as large as it was.
     pub fn restore(&self, ids: &[String]) -> Result<Vec<PutBack>> {
-        let quarantine = self.quarantine()?;
+        let mut session = self.begin_session(Action::Restore, None);
+        let quarantine = self.quarantine()?.in_session(&session.id);
         let now = super::now_unix();
+        let mut problems = Vec::new();
         let mut whole = Vec::new();
         let mut changed = Changed::default();
         let mut all = Vec::new();
@@ -84,13 +87,26 @@ impl AppState {
                     }
                     (Some(outcome), None)
                 }
-                Err(error) => (None, Some(refusal_of(&error))),
+                Err(error) => {
+                    session.failed += 1;
+                    problems.push(Problem {
+                        name: self
+                            .store()
+                            .quarantine_record(id)
+                            .map_or_else(|_| "Something".into(), |record| record.display_name),
+                        message: error.to_string(),
+                    });
+                    (None, Some(refusal_of(&error)))
+                }
             };
             all.push(PutBack {
                 id: id.clone(),
                 outcome,
                 refusal,
             });
+        }
+        if !all.is_empty() {
+            self.end_session(session, problems);
         }
         // The files are back either way; the next scan would find out too.
         let listed: Result<()> = (|| {

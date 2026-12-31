@@ -624,10 +624,7 @@ fn the_reason_names_what_is_in_the_way() {
     let Err(ScuttleError::Busy(message)) = run(rig.updater.install()) else {
         panic!("blocked");
     };
-    assert!(
-        message.contains("moving files into the Drawer"),
-        "{message}"
-    );
+    assert!(message.contains("moving files to quarantine"), "{message}");
 }
 
 #[test]
@@ -639,7 +636,7 @@ fn a_rummage_in_progress_is_not_thrown_away_for_an_update() {
     let Err(ScuttleError::Busy(message)) = run(rig.updater.install()) else {
         panic!("a rummage a person is waiting on blocks the install");
     };
-    assert!(message.contains("looking around"), "{message}");
+    assert!(message.contains("scanning"), "{message}");
 }
 
 #[test]

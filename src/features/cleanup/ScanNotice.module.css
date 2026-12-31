@@ -1,0 +1,13 @@
+.help {
+  display: grid;
+  gap: var(--s3);
+  margin-top: var(--s3);
+}
+.help ul {
+  display: grid;
+  gap: var(--s2);
+}
+.help > div {
+  display: flex;
+  gap: var(--s2);
+}

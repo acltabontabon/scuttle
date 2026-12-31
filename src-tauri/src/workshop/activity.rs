@@ -241,6 +241,56 @@ pub fn open_in(ground: &Path, look: &Look<'_>) -> Option<String> {
         .map(|r| r.program.clone())
 }
 
+/// Coding agents among the programs that are simply in folders.
+const AGENTS: [(&str, &str); 14] = [
+    ("claude", "Claude Code"),
+    ("claude-code", "Claude Code"),
+    ("codex", "Codex"),
+    ("gemini", "Gemini CLI"),
+    ("gemini-cli", "Gemini CLI"),
+    ("opencode", "OpenCode"),
+    ("opencode-ai", "OpenCode"),
+    ("cursor-agent", "Cursor"),
+    ("aider", "Aider"),
+    ("goose", "Goose"),
+    ("amp", "Amp"),
+    ("copilot", "Copilot CLI"),
+    ("droid", "Droid"),
+    ("antigravity", "Antigravity"),
+];
+
+/// Everything running in a project worth telling somebody about: builds and
+/// servers, editors that have it open, and coding agents. Shells and what the
+/// system runs are not.
+pub(super) fn workers(ground: &Path, processes: &Processes) -> Vec<super::Worker> {
+    use super::{Worker, WorkerKind};
+    let mut found: Vec<Worker> = Vec::new();
+    for running in running(processes) {
+        let agent = AGENTS
+            .iter()
+            .find(|(program, _)| *program == running.program)
+            .map(|(_, name)| *name);
+        let kind = match agent {
+            Some(_) => WorkerKind::Agent,
+            None if running.resident => WorkerKind::Editor,
+            None if running.looks_on => continue,
+            None => WorkerKind::Build,
+        };
+        if !works_in(running.process, ground) {
+            continue;
+        }
+        let worker = Worker {
+            name: agent.map_or(running.program, str::to_string),
+            kind,
+        };
+        if !found.contains(&worker) {
+            found.push(worker);
+        }
+    }
+    found.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
+    found
+}
+
 /// Is this process at work in the project itself? Coding agents like to put
 /// their checkouts inside the project they came from. Whatever is busy in one
 /// of those builds there, with a folder for its output of its own.

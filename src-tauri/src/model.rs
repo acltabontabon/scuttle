@@ -89,13 +89,13 @@ impl Category {
             Category::HeavyStrays => "Large files",
             Category::Copies => "Duplicates",
             Category::Caches => "Application caches",
-            Category::DeveloperDebris => "Developer builds",
+            Category::DeveloperDebris => "Developer artifacts",
             Category::DevCaches => "Development caches",
-            Category::AgentLeftovers => "AI development leftovers",
+            Category::AgentLeftovers => "AI agent leftovers",
             Category::GameDev => "Game development",
             Category::Games => "Uninstalled games",
             Category::Temporary => "Temporary files",
-            Category::Oddments => "Other findings",
+            Category::Oddments => "Unclassified files",
         }
     }
 }

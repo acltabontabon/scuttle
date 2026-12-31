@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Details } from './types'
-import { atLeast, bytes, bytesParts, count, daysUntil, findingBytes, scatter, shortPath, whenish } from './format'
+import {
+  atLeast,
+  bytes,
+  bytesParts,
+  count,
+  daysUntil,
+  duration,
+  findingBytes,
+  moment,
+  shortPath,
+  whenish,
+} from './format'
 
 /**
  * `bytes` intentionally duplicates `human_bytes` in the Rust core. These tests
@@ -48,9 +59,9 @@ describe('whenish', () => {
     expect(whenish(daysBefore(0), now)).toBe('today')
     expect(whenish(daysBefore(1), now)).toBe('yesterday')
     expect(whenish(daysBefore(8), now)).toBe('8 days ago')
-    expect(whenish(daysBefore(90), now)).toBe('about 3 months ago')
-    expect(whenish(daysBefore(400), now)).toBe('about a year ago')
-    expect(whenish(daysBefore(900), now)).toBe('about 2 years ago')
+    expect(whenish(daysBefore(90), now)).toBe('3 months ago')
+    expect(whenish(daysBefore(400), now)).toBe('a year ago')
+    expect(whenish(daysBefore(900), now)).toBe('2 years ago')
   })
 
   it('does not invent a date it was not given', () => {
@@ -98,30 +109,28 @@ describe('shortPath', () => {
   })
 })
 
-describe('scatter', () => {
-  it('is stable for the same seed, so piles do not reshuffle on re-render', () => {
-    expect(scatter('ghosts', 1)).toBe(scatter('ghosts', 1))
-  })
-
-  it('differs by seed and by salt', () => {
-    expect(scatter('ghosts', 1)).not.toBe(scatter('ghosts', 2))
-    expect(scatter('ghosts', 1)).not.toBe(scatter('copies', 1))
-  })
-
-  it('stays inside the unit interval', () => {
-    for (const seed of ['a', 'ghosts:3', 'screenshots:11', '']) {
-      const value = scatter(seed)
-      expect(value).toBeGreaterThanOrEqual(0)
-      expect(value).toBeLessThan(1)
-    }
+describe('count', () => {
+  it('uses the right word for one and for many', () => {
+    expect(count(1, 'item')).toBe('1 item')
+    expect(count(0, 'item')).toBe('0 items')
+    expect(count(1204, 'item')).toBe('1,204 items')
+    expect(count(2, 'copy', 'copies')).toBe('2 copies')
   })
 })
 
-describe('count', () => {
-  it('uses the right word for one and for many', () => {
-    expect(count(1, 'thing')).toBe('1 thing')
-    expect(count(0, 'thing')).toBe('0 things')
-    expect(count(1204, 'thing')).toBe('1,204 things')
-    expect(count(2, 'copy', 'copies')).toBe('2 copies')
+describe('how long and when', () => {
+  it('gives a duration in seconds, then in minutes', () => {
+    expect(duration(400)).toBe('0 s')
+    expect(duration(41_800)).toBe('42 s')
+    expect(duration(125_000)).toBe('2 min 5 s')
+  })
+
+  it('names today and yesterday by the calendar, not by hours', () => {
+    const now = new Date(2026, 5, 10, 0, 30).getTime()
+    const unix = (at: Date) => at.getTime() / 1000
+    expect(moment(unix(new Date(2026, 5, 10, 0, 5)), now)).toMatch(/^today, /)
+    expect(moment(unix(new Date(2026, 5, 9, 23, 55)), now)).toMatch(/^yesterday, /)
+    expect(moment(unix(new Date(2026, 5, 1, 12)), now)).not.toMatch(/2026/)
+    expect(moment(unix(new Date(2025, 5, 1, 12)), now)).toMatch(/2025/)
   })
 })

@@ -48,7 +48,7 @@ impl Detector for KnownPlacesDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Looking where programs forget things"
+        "Checking temporary folders"
     }
 
     fn probe(&mut self, ctx: &ScanContext, sink: &mut dyn CandidateSink) {

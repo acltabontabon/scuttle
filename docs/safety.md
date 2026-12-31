@@ -15,8 +15,8 @@ These are not comparable, so Scuttle is not tuned to balance them.
 
 Concretely, this is why:
 
-- Age alone never reaches high confidence. A file is not junk because it is
-  old.
+- Age alone never reaches high confidence. A file is not unnecessary because it
+  is old.
 - Being *certain* about something risky is not permission to act on it.
 - Any single piece of evidence can raise risk; none can lower it.
 - A category can be highly confident and still never be recommended (large
@@ -58,7 +58,7 @@ results — it is never read, never measured, never counted.
 
 Folders that a package manager looks after (`~/.cargo`, `~/.npm`, `~/.m2` and
 their like) are **kept by their tool**: no general detector may offer them or
-anything in them. Only a finding that recognised exactly which part of one the
+anything in them. Only a finding that recognized exactly which part of one the
 tool itself calls disposable gets through.
 
 A file that is only in the cloud takes up nothing here, so it is never a
@@ -104,9 +104,9 @@ for the whole of it, or for every single piece that would go:
     is it a link itself, or no longer the same kind of thing?
         ↓
  a build, a cache or leftovers that         anything else
- a recogniser found                               ↓
+ a recognizer found                               ↓
         ↓                                   does a tool look after it?
- recognise it again, from nothing                 ↓
+ recognize it again, from nothing                 ↓
         ↓                                   is what the finding says about
  same contents, same markers, same          applications still so?
  repository state? nothing tracked,               ↓
@@ -115,14 +115,14 @@ for the whole of it, or for every single piece that would go:
         ↓                                   mounted in it, nothing written,
         ↓                                   added or taken away since?
         ↓                                         ↓
-        └──────────────→ into the Drawer ←────────┘
+        └──────────────→ into quarantine ←────────┘
 ```
 
 The gate runs for each thing immediately before that thing moves, not once for
 a whole batch up front, so nothing gets old while it waits its turn. Any
 material change is a refusal with a specific reason ("Its contents changed
 since Scuttle looked"), not a warning the user can click through. The review
-then offers **Look again**: the thing is measured and weighed anew, and the
+then offers **Check again**: the thing is measured and weighed anew, and the
 review starts over with what is true now.
 
 **What a finding rests on is asked again** (`safety/claims.rs`). A leftover is
@@ -138,10 +138,10 @@ inside shows, and so does one that was taken away or moved in with an old date.
 What Finder leaves in a folder somebody looked into does not count. A folder
 with a part Scuttle cannot read does not move, because nobody could say what
 would go with it. Nor does one that another drive is mounted in: the drive would
-go along, and removing the folder from the Drawer would empty it.
+go along, and removing the folder from quarantine would empty it.
 
 Everything that moves anything goes through it: what Scuttle recommends, a
-selection, one thing from its detail sheet, a set of copies, findings of an
+selection, one item from its details, a set of copies, findings of an
 earlier scan, findings of a background check.
 
 ## Links, junctions and reparse points
@@ -198,7 +198,7 @@ Medium, Low. "Confidence: 83.742%" is a tell of software that is guessing.
 
 **Eligibility** is which requests may move it, and what the screen calls it:
 
-| Eligibility | On screen | Everything recommended | A batch you ticked | One item, chosen on its own |
+| Eligibility | On screen | Everything recommended | Items you selected | One item, chosen on its own |
 | --- | --- | --- | --- | --- |
 | Suggested | Recommended | yes | yes | yes |
 | By choice | Review | no | yes, after its cautions | yes, after its cautions |
@@ -222,20 +222,20 @@ whatever the interface did.
 
 Low confidence is a caution, not a lock. A person's own recently edited file
 can always be moved after the caution; nothing old is called unused and no
-download is called junk.
+download is called unnecessary for being one.
 
-### Applications are recognised by their shape
+### Applications are recognized by their shape
 
 The Discord incident on Windows (0.1.0-alpha.2) came from the installers
 detector accepting any `.exe` over 512 KB anywhere under the scan roots —
 including `%LOCALAPPDATA%`. Discord's own `app-1.0.x\Discord.exe` matched the
-installed "Discord" and was rated a confident, low-risk installer, so *Move
-everything confident* could take it (and `Update.exe`, which every Discord
+installed "Discord" and was rated a confident, low-risk installer, so *Move everything
+confident* could take it (and `Update.exe`, which every Discord
 shortcut launches). Moving either breaks the application.
 
 Name, extension, age, size and location are not evidence of disposability.
 Neither is missing uninstall metadata, nor a process that is not running right
-now. `platform/installations.rs` recognises installations by structure:
+now. `platform/installations.rs` recognizes installations by structure:
 
 * an updater (`Update.exe`) beside versioned `app-x.y.z` folders or `packages`;
 * an Electron `resources/app.asar`;
@@ -268,7 +268,7 @@ handling is also how cleanup software does its worst damage.
   takes a `Category`, or nothing for everything, and moves only what is
   *suggested*.
 * **A batch never includes an application folder.** The interface does not
-  let one be ticked, and the gate refuses one under `Bidding::User`. Only
+  let one be selected, and the gate refuses one under `Bidding::User`. Only
   `MoveRequest::Single` — one finding opened and chosen — can move one.
 * **The same finding twice is one move; a child inside a selected parent goes
   with the parent** and is reported as included, not moved twice. Its size is
@@ -283,15 +283,15 @@ Every move is reviewed first (`preview_move`, the same gate run without moving
 anything): exact paths, file or whole folder and how much is inside, evidence,
 refusals, where it goes and how restore works.
 
-## The Drawer first
+## Quarantine first
 
 Permanent deletion is not the primary workflow and never happens as a side
-effect. If something cannot be moved into the Drawer it stays where it is;
+effect. If something cannot be moved to quarantine it stays where it is;
 there is no code path from a failed move to a deletion.
 
 ```
-found → review → Drawer → (rebuildable only) 7 / 14 / 30 days → removed for good
-                        → (everything else) kept until a person removes it
+found → review → quarantine → (rebuildable only) 7 / 14 / 30 days → removed
+                            → (everything else) kept until a person removes it
 ```
 
 Only items whose impact is *regenerable* or *redownloadable*, moved with no
@@ -301,17 +301,18 @@ until someone removes them, so a risky move a person chose never silently
 becomes permanent. On upgrade from an alpha every held record is kept except
 caches and build output (migration 4).
 
-**Each drive has its own Drawer.** Things are held on the drive they came from:
+**Each drive has its own quarantine folder.** Things are held on the drive they came from:
 in Scuttle's data directory on the home drive, in a hidden `.scuttle-drawer`
-folder near the top of any other. So 50 GB of build output moves by renaming, in
-a moment, without needing another 50 GB anywhere. Where Scuttle may not write
+folder near the top of any other (the name is from when quarantine was called the
+Drawer, and stays so that nothing held there is lost). So 50 GB of build output
+moves by renaming, in a moment, without needing another 50 GB anywhere. Where Scuttle may not write
 to a drive it says so and moves nothing, rather than fill the main drive with a
 copy. Every item sits in a folder of its own with a manifest that says what it
 is and where it belongs, so it can be put back even without Scuttle. No scan
-ever looks inside a Drawer.
+ever looks inside one.
 
 **Moving frees nothing, and the interface says so.** What is held, what could be
-freed and what has been given back are three separate figures. Removing for good
+freed and what has been given back are three separate figures. Removing permanently
 is its own action, with its own preview of exactly what goes and how much space
 comes back, and it only ever removes the items that were on that preview. If
 part of an item will not go, the record says so and stays until the rest does.
@@ -324,7 +325,7 @@ Restore never overwrites. If something now occupies the original path, the
 restored item goes beside it as `name (restored).ext` and the caller is told.
 Before anything moves back, restore re-checks the destination: no link or
 junction on the way below the home folder (or the drive's root), nothing
-protected, not inside a Drawer. It verifies the held copy against the hash
+protected, not inside a quarantine folder. It verifies the held copy against the hash
 recorded when it went in and refuses — flagging the record — on a mismatch.
 Journal paths that could climb out of their folder are refused.
 
@@ -335,7 +336,7 @@ be kept until somebody removes it. Settings and Keep decisions are lost in that
 case, and Scuttle says so. What is held on a drive that can be unplugged stays
 in its `.scuttle-drawer` folder, with the note that explains it.
 
-To see what the Drawer holds or held on a machine, without changing anything:
+To see what quarantine holds or held on a machine, without changing anything:
 
 ```
 scuttle --drawer-report
@@ -352,7 +353,7 @@ A finding is a request; a move is a promise about what happens to someone's
 files, and it is held to a stricter standard than the scan that suggested it.
 
 **Rename, and copy only a single file, only across volumes, and never to recover
-from a refusal.** With a Drawer on every drive a cleanup is a rename. Copying
+from a refusal.** With quarantine on every drive a cleanup is a rename. Copying
 remains for sorting files into a folder on another drive, and for a file whose
 drive could not be told in advance. A rename that fails because the system said
 no — access denied, in use, no space — would fail a copy just as surely, and is
@@ -394,13 +395,12 @@ modification time, creation time where the filesystem has one, and file
 identity. A move works through that set, re-checking each file immediately
 before it goes, and skips (and counts) any that changed, vanished, are in use
 or are not what was recorded. A file that appeared after the scan is not in
-the set, whatever timestamps it carries. Scuttle's own database, Drawer and
+the set, whatever timestamps it carries. Scuttle's own database, quarantine and
 webview folders are excluded, and in the temp directory files touched in the
 last day are left out, because a shared folder is full of files in use right
 now.
 
-The reviewed set is what makes the old "changed since the scan — rummage again"
-refusal go away for live folders: the folder's own timestamp changes whenever
+The reviewed set is what makes the old "changed since the scan" refusal go away for live folders: the folder's own timestamp changes whenever
 anything inside it does, so comparing it could never pass. What remains of a
 folder after a partial run is marked as needing review, not given an estimated
 size, and a retry only ever continues the same set.
@@ -411,7 +411,7 @@ What an old compiler left in `target` lies between files the next build still
 needs. Such a finding is a list of **pieces**: files, and folders that go as a
 whole. The folder they share stays. All pieces are checked together, as one
 finding, and each is moved under the same checkpoint as the files above. The
-review and the detail sheet list them.
+review and the details list them.
 
 Scuttle only takes pieces out of a folder where the build tool treats a missing
 one as something to make again. Where that is not established, the finding is the
@@ -423,9 +423,9 @@ ever refuses to overwrite.
 
 ### Interrupted moves
 
-Every batch is written to the Drawer's checkpoint *before* it happens and settled
+Every batch is written to a checkpoint in quarantine *before* it happens and settled
 after. On the next start, before anything is allowed to expire, Scuttle compares
-what the checkpoint intended with what is on disk. A file that is in the Drawer
+what the checkpoint intended with what is on disk. A file that is in quarantine
 and gone from its place moved; one still in place did not; one present in both —
 a verified copy whose original was not yet removed — is **not** counted as moved,
 is kept, and flags the record for a person to look at. A half-written copy is
@@ -444,28 +444,55 @@ anything that was in flight at the next start.
 
 ### One thing at a time
 
-Moving, restoring, emptying the Drawer, removing an item, scanning, refreshing
+Moving, restoring, emptying quarantine, removing an item, scanning, refreshing
 findings and keeping or ignoring a finding are mutually exclusive, enforced in
-the core. Reads (the findings, the Drawer listing, the space overview) are never
+the core. Reads (the findings, the quarantine list, the storage overview) are never
 blocked, so the interface stays usable while work runs. This is deliberately
 coarse: proving that two operations touch unrelated files means
 enforcing ownership of every record and path, which is more machinery than the
 guarantee is worth yet.
 
+The gate reaches across processes too: the application and the command line take
+the same lock on the data directory, so a command that would scan or move files
+stops while the application does, and the other way round.
+
+## Profiles
+
+A profile (Recommended, Developer, Deep review, Custom) chooses which findings
+are listed. It is applied after every verdict, in `profiles.rs`, and cannot change
+one: no profile makes something recommended, selects something that is up for
+review, or shortens the path through the gate.
+
+## The command line
+
+`scuttle` in a terminal uses the same `AppState`, the same preview and the same
+move worker as the window. There is no second path to the disk.
+
+- Moving files asks for the word `yes` on a terminal. Input that is not a terminal
+  is refused, and there is no option that answers for a person.
+- It moves only what is *suggested*. It accepts no cautions, so everything that
+  has one needs the application.
+- It cannot remove anything permanently.
+
+This protects against accidents and against an agent doing what a file told it to.
+It is not a boundary against a program that means harm: anything that runs as you
+can imitate a terminal, and could delete files without Scuttle. See
+[cli.md](cli.md#scripts-and-coding-agents).
+
 ## What we accept
 
 Scuttle will miss things. A cache with no rule written for it, a leftover
-folder with an unrecognisable name, a duplicate below the size threshold. Those
+folder with an unrecognizable name, a duplicate below the size threshold. Those
 are the right failures. The alternative — a heuristic broad enough to catch
 them — is the heuristic that eventually deletes something that mattered.
 
 ## Builds, caches and agent leftovers
 
 Everything a developer tool makes is found by one engine (`src/workshop/`).
-[What Scuttle looks for](detection.md) lists what it knows; this is what stands
+[What Scuttle finds](detection.md) lists what it knows; this is what stands
 between a folder with the right name and a recommendation.
 
-**A name proves nothing.** A recogniser has to find what only the tool leaves
+**A name proves nothing.** A recognizer has to find what only the tool leaves
 behind: Cargo's cache marker and lock files, a CMake cache that names this very
 folder, a Unity asset database beside a project version. A folder called
 `build`, `target`, `bin`, `dist` or `Library` without that is not a finding.
@@ -513,7 +540,7 @@ incomplete, which means it is not recommended.
 worktree is an informational finding with what is uncommitted in it; the action
 is Git's and yours. Build output inside one is judged on its own.
 
-**Agents' files are not junk because an agent wrote them.** Only folders a tool
+**An agent having written a file says nothing about whether it is needed.** Only folders a tool
 documents as temporary are offered: logs, its own browser recordings, session
 scratch folders. The rest of an agent's home folder is protected as a whole.
 
@@ -539,7 +566,7 @@ Maven repositories, Gradle user homes and recognized npm, pnpm and Yarn stores
 are protected from generic quarantine, including parent-folder moves. Configured
 custom locations receive the same protection independently of preview opt-in.
 This also prevents old whole-cache findings from bypassing the new policy.
-Restoration of existing Drawer records retains the base credential, system and
+Restoration of existing quarantine records retains the base credential, system and
 link protections; the new eviction-only restrictions do not prevent putting
 previously held cache data back. Holds still pass the complete action gate.
 The read-only preview uses the ordinary protection table for credentials and

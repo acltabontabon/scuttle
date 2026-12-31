@@ -13,15 +13,17 @@
 │  Rust core                                           │
 │                                                      │
 │  commands/   the IPC surface and app state           │
+│  cli/        the same operations, at a terminal      │
 │  scanning/   traversal, measuring, the safety net    │
 │  detectors/  one question each, evidence only        │
 │  workshop/   projects, builds, tool caches, games    │
 │  evidence/   observations → confidence, risk, action │
 │  safety/     path arithmetic, protected paths, gate  │
 │  results.rs  findings → groups, levels and totals    │
+│  profiles.rs which findings somebody wants listed    │
 │  accounting.rs every byte counted once               │
 │  kept.rs     what somebody decided to keep           │
-│  quarantine/ the Drawers: move, restore, remove      │
+│  quarantine/ move, restore, remove, per drive        │
 │  dependency_cache/ inventory, references and policy  │
 │  organization/ inventory, reviewed moves, undo       │
 │  storage/    SQLite behind a repository boundary     │
@@ -41,7 +43,8 @@ regardless.
 confidence, risk, path safety, quarantine, restore, deletion, hashing,
 installed-app discovery. The webview cannot perform a filesystem operation, and
 there is no command that accepts a path and acts on it. Not even a scan does: it
-looks where Settings says.
+looks where Settings says. (`scuttle scan --path`, at a terminal, names a folder
+to look in; what it finds is printed and cannot be acted on.)
 
 **React owns presentation only.** No cleanup logic lives in TypeScript. The
 frontend does not decide what a file is, how confident to be, whether something
@@ -67,14 +70,14 @@ rules. There
 is a test that takes a detector deliberately trying to surface an SSH private
 key and proves the net drops it.
 
-### 3. A finding is a request, not an authorisation
+### 3. A finding is a request, not an authorization
 
 Between a scan and an action the world moves. `safety::authorize` re-derives
 every decision against the live filesystem, for each thing right before it
 moves: the path is re-normalised, re-checked against the protected table,
 re-checked for containment within the scanned roots, re-checked for symlinks
 below those roots, and compared against the state captured at scan time, for a
-folder with everything in it. What a recogniser found is recognised again from
+folder with everything in it. What a recognizer found is recognized again from
 nothing; what a detector said about installed applications is asked again. Any
 material change is a refusal, not a warning.
 
@@ -102,7 +105,7 @@ Detectors that genuinely need to look somewhere specific use `probe` instead.
 Roots that lie inside one another are looked at once.
 
 Which folders those are is decided in one place, `scanning/roots.rs`, for
-rummages, background checks and dry runs alike. It settles links people left when
+scans, background checks and dry runs alike. It settles links people left when
 they moved a folder, applies the rules for a scanned folder, and turns whatever
 cannot be looked at into a sentence for the results instead of an error.
 
@@ -119,22 +122,33 @@ Everything that understands a developer tool or a game launcher is one engine:
 ```
 discover    names only, in parallel: where are projects, repositories, worktrees
    │
-recognise   one module per ecosystem turns a folder into units: "this is what
+recognize   one module per ecosystem turns a folder into units: "this is what
    │        Cargo built in debug, here is how I know, here is what it costs"
    │
 check       the same questions for every unit: how big, how old, tracked,
             ignored, in use, protected inside, somebody's work inside
 ```
 
-A recogniser (`cargo.rs`, `web.rs`, `jvm.rs`, `engines.rs`, …) only says what
+A recognizer (`cargo.rs`, `web.rs`, `jvm.rs`, `engines.rs`, …) only says what
 something is. Whether that is worth recommending is decided in one place for all
 of them, so a new ecosystem cannot be laxer than the others. Units of one place
 are either nested or apart, never overlapping, which is what lets the interface
 offer both "the debug build" and "the part of it another compiler made".
 
-The gate runs the same recogniser and the same check again before anything
+The gate runs the same recognizer and the same check again before anything
 moves. There is no second, simpler version of the rules to drift apart from the
 first.
+
+### Projects
+
+While the workshop measures what tools made, `workshop/projects.rs` keeps the sums
+by project: its own files, what was generated, what was installed, when somebody
+last worked on it, which tools it uses, and whether it is a worktree and whose. It
+costs one more pass over the files nothing else measured. A project inside another
+is counted as itself, so no byte is in two of them.
+
+What is running in a project is asked when a page shows it, not stored: an answer
+from the last scan would be wrong by now.
 
 ### Measuring
 
@@ -165,17 +179,17 @@ unreadable path is a map of someone's home directory.
 
 What a person should know about is said in words (`ScanSummary::incomplete`): a
 drive that is away, a launcher whose records make no sense, a folder too large
-to finish. The findings screen shows it above everything else, and a dry run
+to finish. The interface shows it above the results, and a dry run
 prints it. A finding that could not be measured completely says "at least" and is
 never recommended.
 
 ## Dependency cache inspection
 
-Dependency cache preview is separate from the ordinary detector pipeline. It
+Dependency cache inspection is separate from the ordinary detector pipeline. It
 has its own bounded metadata/manifest reader and deterministic policy engine;
 its rows are inspection data, never cleanup candidates. Managed stores are
 pruned from ordinary scans and protected at the move gate even when preview is
-off. Existing Drawer restores keep their original credential/link protection
+off. Existing restores from quarantine keep their original credential/link protection
 rules, without the restrictions on evicting managed stores.
 
 Desktop and terminal dry runs share the configured inspection entry point.
@@ -193,10 +207,12 @@ Sizes describe recognized logical bytes and never promise reclaimable space.
 
 ## Communication
 
-One `rummage` command starts a scan and returns immediately. Results arrive as
+One `rummage` command (a scan had that name first, and the commands and events
+keep it) starts a scan and returns immediately. Results arrive as
 events (`scuttle://phase`, `progress`, `found`, `done`), each tagged with the
-scan id so a superseded scan's events are discarded. React never calls into
-Rust per file.
+scan id so a superseded scan's events are discarded. Progress is sent a few times
+a second at most, and carries counts, the place being looked at and what has been
+found so far. React never calls into Rust per file.
 
 Operations are `start_move(request)`, `restore(id)`, `keep(ids)`,
 `ignore(id, scope)` — ids throughout. There is one way to move something: a
@@ -218,19 +234,21 @@ disk for long is a worker or a blocking-pool task, never a plain command.
 SQLite via `rusqlite`, behind the `Store` repository. Every SQL statement for
 cleanup is in `storage/`.
 
-Scuttle stores scans, findings, evidence, what was kept or ignored, Drawer
-records, where the Drawers are, cleanup history and settings. It does **not**
+Scuttle stores scans, findings, evidence, projects, what was kept or excluded,
+quarantine records and folders, cleanup sessions and history, and settings. It does **not**
 build an index of the filesystem. Old scans are pruned on launch; this is not an
 archive.
 
 Migrations exist from the first release, applied by `PRAGMA user_version`
 inside a transaction. Shipped migrations are never edited. Migration 7 adds what
 a finding belongs to and which pieces it stands for, Keep decisions on single
-findings, and the list of Drawers. Older findings, settings and Drawer records
-are read as they are.
+findings, and the list of quarantine folders. Migration 8 adds the projects of a
+scan and cleanup sessions: one row for each request, with its profile, what was
+passed over and why. Older findings, settings, history and quarantine records are
+read as they are; history from before there were sessions is grouped by time.
 
 A database that turns out to be damaged is set aside, never deleted, and a new
-one is begun; see [safety.md](safety.md#the-drawer-first).
+one is begun; see [safety.md](safety.md#quarantine-first).
 
 Two details worth knowing:
 
@@ -238,14 +256,23 @@ Two details worth knowing:
   whether to trust a finding, so it should be queryable rather than buried in
   a JSON blob.
 - **Unreadable enum values fail closed.** A risk level the code doesn't
-  recognise parses as `Protected`, and an unrecognised action parses as
+  recognize parses as `Protected`, and an unrecognized action parses as
   `InspectOnly`. Corruption or a downgrade must never read as "safe to
   delete".
 
-## The Drawer
+### Names that stay
+
+The interface has been renamed; what is stored has not. `rummage`, `drawer`,
+`ghosts`, `oddments`, `developer_debris`, `burrow` and `.scuttle-drawer` still
+appear in the database, in manifests, in settings, in events and in some file
+names. Changing them would make an older record unreadable, or strand something in
+quarantine, for no gain to anybody using Scuttle. `Category::title()` and the
+interface are where a stored name becomes a word on screen.
+
+## Quarantine
 
 Findings move into a holding area **on the drive they are on**, one directory per
-item, with a JSON manifest beside them so a Drawer is legible even without the
+item, with a JSON manifest beside them so the folder is legible even without the
 database. Moving is a rename that cannot replace anything, so the move itself
 takes no time and no extra space, whatever the size.
 
@@ -259,7 +286,7 @@ A record has one of three modes:
 
 A record is written as *moving* before anything moves and settled afterwards,
 with a checkpoint per piece in between, so an interrupted move can be understood
-on the next start instead of guessed at. Removing for good works the same way in
+on the next start instead of guessed at. Removing permanently works the same way in
 the other direction: what is half gone says so and never looks whole again. See
 [safety.md](safety.md#how-files-actually-move).
 
@@ -272,14 +299,27 @@ brought up to date after every move and every restore (`commands/upkeep.rs`):
 - A finding whose files went is **set aside** with the record that holds them,
   not deleted, and so is anything that lay inside it. Once all of a record is
   back under its own name, its findings are listed again.
-- What overlaps with something that moved, or was recognised from the same
-  evidence, is looked at again by the recogniser that found it. A debug build
+- What overlaps with something that moved, or was recognized from the same
+  evidence, is looked at again by the recognizer that found it. A debug build
   that lost its old caches is listed with the size it has now.
 - What was kept or ignored in the meantime does not come back.
 
-A Drawer lives inside a directory Scuttle scans, so all of them are in the
+A quarantine folder lies inside a directory Scuttle scans, so all of them are in the
 protected table — otherwise Scuttle would find its own held items and offer to
 move them again. There's a test for that.
+
+## The command line
+
+`cli/` parses arguments, calls the same functions the IPC commands call, and
+prints. It holds no rule of its own. The parser accepts what is documented and
+nothing else, and `scuttle` with no arguments is the application.
+
+macOS runs the application's own binary. On Windows that one belongs to the
+graphical subsystem and has no console to write to, so `scuttle-cli.exe`, the same
+code behind the `console` feature, is built and installed beside it.
+
+A lock file in the data directory (`commands/lock.rs`) extends the operation gate
+to other processes. See [cli.md](cli.md) for the interface it promises.
 
 ## Platform layer
 
@@ -292,10 +332,10 @@ There are two related but distinct questions the platform answers about a
 directory, and conflating them causes bad findings:
 
 * `application_data_roots` — places where each *immediate child* belongs to one
-  application. These are ghost candidates.
+  application. These are candidates for application leftovers.
 * `application_managed_roots` — places an application maintains top to bottom.
   A superset: `~/Library/Developer` is Xcode's entirely, so its children are
-  not ghost candidates, but nothing inside it is a duplicate the user can act
+  not candidates for leftovers, but nothing inside it is a duplicate the user can act
   on either.
 
 `platform::testing::FixedPlatform` is public API, not a test helper hidden
@@ -320,13 +360,13 @@ and 16 GB, with the files in the system's cache:
 | Background check, one thread | 4.1 s | 33 s |
 | Longest wait after pressing Stop | 0.02 s | 0.03 s |
 | Preview of everything recommended | 0.2 s | 6.4 s |
-| Moving it into the Drawer | 0.3 s | 9.3 s |
-| Putting it all back | 0.2 s | 6.9 s |
+| Moving it to quarantine | 0.3 s | 9.3 s |
+| Restoring it all | 0.2 s | 6.9 s |
 | Peak memory | 25 MB | 29 MB |
 
 A scan keeps five to six cores busy while it runs. Moving takes time only because
-everything is checked once more right before it goes, and both moving and putting
-back look again at what is listed around it. The renames themselves are instant,
+everything is checked once more right before it goes, and both moving and
+restoring look again at what is listed around it. The renames themselves are instant,
 and holding the result took about 1 MB of notes. With nothing cached, a scan is
 as slow as the disk; that has not been measured.
 
@@ -383,7 +423,7 @@ On macOS the activation policy follows the window — `Accessory` while hidden,
 appearing behind everything.
 
 `tauri-plugin-single-instance` keeps it to one process per user. Two would
-share one database and one drawer while each believed its own operation gate
+share one database and one quarantine while each believed its own operation gate
 was the only one.
 
 ### The scheduler
@@ -413,7 +453,7 @@ guard. Two differences:
 
 - **It opens nobody's own files.** `detectors::glance_set` is `default_set`
   minus `duplicates` (BLAKE3), `screenshots` (image decode) and `archives`
-  (checksums). Projects are recognised as in a rummage, on one thread, from the
+  (checksums). Projects are recognized as in a full scan, on one thread, from the
   small files that say what they are: manifests, lockfiles, Git's index. That is
   what makes it cheap enough to run unattended, and it is also what makes it
   incomplete.
@@ -422,7 +462,7 @@ guard. Two differences:
   and its partial results are saved *and labelled*.
 
 Because the results are partial, `scan_runs.kind` records `full` or `glance`,
-and the findings screen says which it is looking at. Without that, no
+and the interface says which it is showing. Without that, no
 duplicates after a check reads as "you have none" when nothing opened a file to
 find out.
 
@@ -440,16 +480,16 @@ Lock ordering is `running` → `gate`, consistently. The yielding half of
 `begin_operation_as` inspects the running scan, so `start_scan_as` — which
 already holds that lock — goes to `claim_gate` directly.
 
-### Drawer retention
+### Retention
 
-Expiry used to run once per launch, and `Drawer.tsx` said so. An application
+Expiry used to run once per launch, and the interface said so. An application
 that stays in the menu bar starts far less often, so the same promise would
 quietly have become "after N days, eventually". The scheduler therefore sweeps
 on its tick as well, under `Operation::Sweep`.
 
 This preserves the existing contract rather than changing it: an item still
-expires after exactly the days it was given, and only items the user placed in
-the Drawer under a stated date are ever removed. With background mode off,
+expires after exactly the days it was given, and only items the user moved to
+quarantine under a stated date are ever removed. With background mode off,
 behaviour is byte-for-byte what it was.
 
 Startup work is claimed once per process (`AppState::claim_startup`), so
@@ -458,8 +498,8 @@ showing a hidden window is never mistaken for a launch that re-runs cleanup.
 ### Cost when hidden
 
 Measured on an Apple Silicon Mac, macOS 27.0 (Darwin 27.0.0), 10 cores, on
-battery, **debug build** — a release build will differ. One window, a drawer
-of seven items, background mode and background checks both on. Sampled with
+battery, **debug build** — a release build will differ. One window, seven items in
+quarantine, background mode and background checks both on. Sampled with
 `ps` every ten seconds.
 
 | | Hidden (60 samples, 10 min) | Visible (42 samples, 7 min) |
@@ -523,18 +563,29 @@ matters architecturally:
 
 ## Frontend state
 
-A single React context over `useState`. The Rust core is the source of truth
-for filesystem state, scans, candidates, quarantine and safety; what the
-frontend holds is which view is open, what the running scan has said so far,
-and a cache of the last answer from each command. Reaching for Redux to hold
-six values would be its own kind of mess.
+Two React contexts over `useState` (`app/store.tsx`), without a state library. The
+Rust core is the source of truth for filesystem state, scans, findings,
+quarantine and safety. What the frontend holds is which page is open, what is
+selected, and a cache of the last answer from each command.
+
+The second context is the running scan alone. It changes several times a second,
+and being apart, only what shows progress is drawn again; a long list beside it is
+not. Long lists are drawn eighty rows at a time as they are scrolled, so a few thousand
+findings do not cost more than the part somebody looks at.
+
+One selection is shared by Developer and Cleanup, as ids. What it adds up to is
+asked from the core, which knows what lies inside what.
+
+The page, the sort order, the profile and similar choices are remembered in the
+webview's own storage; the size and place of the window by the core
+(`window.rs`). Losing either costs nothing.
 
 ## Why Apache 2.0
 
 Both Apache 2.0 and MIT would be reasonable. Apache 2.0 because:
 
 - It grants patent rights explicitly. MIT is silent on patents, and this is a
-  filesystem tool with heuristics that organisations may want to contribute to
+  filesystem tool with heuristics that organizations may want to contribute to
   and adopt.
 - Its contribution terms (§5) mean contributions arrive under the same licence
   without a separate CLA.
@@ -561,7 +612,7 @@ cancels organization at safe checkpoints. Stale cleanup findings containing
 moved files are invalidated; a new scan rebuilds their evidence.
 
 SQLite migration 6 adds organization documents, independent of scan pruning and
-drawer expiry. Per-file checkpoints use FULL synchronous writes before movement.
+quarantine expiry. Per-file checkpoints use FULL synchronous writes before movement.
 Startup reconciles in-flight records; ambiguous outcomes require inspection and
 never trigger deletion during recovery. Same-volume recovery requires both
 identity and content to match. An interrupted cross-volume move whose destination

@@ -113,12 +113,16 @@ fn main() {
     println!("{:<34}{:>9.3}", "stopping, at worst", slowest.as_secs_f64());
 
     scan("scan before cleaning up");
-    let request = || MoveRequest::Confident { category: None };
+    let request = || MoveRequest::Confident {
+        category: None,
+        profile: None,
+        only: None,
+    };
     let (plan, preview) = costing(|| state.preview_move(request()).expect("a preview"));
     preview.print("preview of what would go");
     let free = free_bytes(&root).expect("free space");
     let (report, moving) = costing(|| state.move_and_wait(request()).expect("a move"));
-    moving.print("moving it into the Drawer");
+    moving.print("moving it to quarantine");
     let used = free.saturating_sub(free_bytes(&root).expect("free space"));
     let held = state.store().held_quarantine().expect("the Drawer");
     let bytes: u64 = held.iter().map(|record| record.size).sum();

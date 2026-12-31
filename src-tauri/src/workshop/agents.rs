@@ -11,6 +11,8 @@
 //! what they build: that is found in their checkouts and temporary projects by
 //! the same recognisers as anybody's.
 
+use std::path::PathBuf;
+
 use super::known::{quiet_entries, Known};
 use super::{Look, Place, Unit};
 use crate::evidence::EvidenceKind;
@@ -25,6 +27,28 @@ const CLAUDE: &str = ".claude";
 const CODEX: &str = ".codex";
 const OPENCODE: &str = ".local/share/opencode";
 const ANTIGRAVITY: &str = ".gemini/antigravity";
+
+/// Editors with an agent built in, made from VS Code. Each run writes its logs
+/// to a folder of its own, named after when it began. Next to `logs` is `User`,
+/// with settings, chats and what undoes an edit; that is never looked at.
+const EDITORS: [&str; 3] = ["Cursor", "Windsurf", "Antigravity"];
+
+fn editor_data(around: &Surroundings, editor: &str) -> PathBuf {
+    around.place(if cfg!(target_os = "macos") {
+        around.data.join(editor)
+    } else if cfg!(windows) {
+        around.home.join("AppData/Roaming").join(editor)
+    } else {
+        around.home.join(".config").join(editor)
+    })
+}
+
+/// `20260114T093055`: when a run of one of [`EDITORS`] began.
+fn is_a_run(name: &str) -> bool {
+    let digits = |part: &str, len| part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
+    name.split_once(['t', 'T'])
+        .is_some_and(|(day, time)| digits(day, 8) && digits(time, 6))
+}
 
 pub fn places(around: &Surroundings) -> Vec<Known> {
     let mut places: Vec<Known> = [
@@ -42,12 +66,13 @@ pub fn places(around: &Surroundings) -> Vec<Known> {
             .clone()
             .map(|root| Known::tool("Claude Code", root)),
     );
+    places.extend(EDITORS.map(|editor| Known::tool(editor, editor_data(around, editor))));
     places
 }
 
 pub fn recognise(place: &Place, look: &Look<'_>) -> Vec<Unit> {
     let at = |rel: &str| place.root == look.around.place(look.around.home.join(rel));
-    let found = if at(CLAUDE) {
+    let found: Vec<Unit> = if at(CLAUDE) {
         ["debug", "logs", "statsig"]
             .iter()
             .filter_map(|folder| logs(place, "Claude Code", folder, look))
@@ -61,18 +86,38 @@ pub fn recognise(place: &Place, look: &Look<'_>) -> Vec<Unit> {
     } else if look.around.sessions.as_ref() == Some(&place.root) {
         sessions(place, look).into_iter().collect()
     } else {
-        Vec::new()
+        EDITORS
+            .iter()
+            .filter(|editor| place.root == editor_data(&look.around, editor))
+            .filter_map(|editor| logs_of_runs(place, editor, look))
+            .collect()
     };
     found
         .into_iter()
-        .map(|unit: Unit| unit.category(Category::AgentLeftovers).independent())
+        .map(|unit| unit.category(Category::AgentLeftovers).independent())
         .collect()
 }
 
 fn logs(place: &Place, tool: &str, folder: &str, look: &Look<'_>) -> Option<Unit> {
     let base = place.root.join(place.dir(folder)?);
-    let days = look.stale_days;
-    let old = quiet_entries(&base, days, look, |_, _| true);
+    let old = quiet_entries(&base, look.stale_days, look, |_, _| true);
+    old_logs(tool, folder, base, old, look)
+}
+
+fn logs_of_runs(place: &Place, editor: &str, look: &Look<'_>) -> Option<Unit> {
+    let base = place.root.join(place.dir("logs")?);
+    let run = |name: &str, folder: bool| folder && is_a_run(name);
+    let old = quiet_entries(&base, look.stale_days, look, run);
+    old_logs(editor, "logs", base, old, look)
+}
+
+fn old_logs(
+    tool: &str,
+    folder: &str,
+    base: PathBuf,
+    old: Vec<String>,
+    look: &Look<'_>,
+) -> Option<Unit> {
     (!old.is_empty()).then(|| {
         Unit::new(ID, format!("logs:{folder}"), "Old logs", base, look)
             .only(old)

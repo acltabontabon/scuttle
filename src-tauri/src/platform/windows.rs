@@ -334,6 +334,13 @@ impl PlatformService for WindowsPlatformService {
         Ok(())
     }
 
+    fn open_page(&self, address: &'static str) -> Result<()> {
+        std::process::Command::new("explorer")
+            .arg(address)
+            .spawn()?;
+        Ok(())
+    }
+
     fn open_folder(&self, path: &Path) -> Result<()> {
         std::process::Command::new("explorer").arg(path).spawn()?;
         Ok(())

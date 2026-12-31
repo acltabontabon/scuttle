@@ -128,9 +128,9 @@ describe('trackFor', () => {
 
   it('gives assistive technology the phase, and counts where there are any', () => {
     expect(trackFor(snap({ phase: 'moving', total: 8, processed: 3 })).valueText).toBe(
-      'Moving to the Drawer, 3 of 8',
+      'Moving to quarantine, 3 of 8',
     )
-    expect(trackFor(snap({ phase: 'finalizing' })).valueText).toBe('Finalizing Drawer records')
+    expect(trackFor(snap({ phase: 'finalizing' })).valueText).toBe('Writing quarantine records')
   })
 })
 
@@ -142,7 +142,7 @@ describe('announcement', () => {
   })
 
   it('says something the instant a click lands, before any event has arrived', () => {
-    expect(announcement(null, true)).toBe('Checking what you picked')
+    expect(announcement(null, true)).toBe('Checking the selection')
     expect(announcement(null, false)).toBe('')
   })
 

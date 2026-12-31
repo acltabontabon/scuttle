@@ -1,12 +1,11 @@
 name: Deploy site
 
-# Publishes www/ to https://acltabontabon.com/scuttle/.
+# Publishes www/ with GitHub Pages, for https://scuttle.aclt.dev.
 #
-# The apex belongs to the acltabontabon.github.io repository, and GitHub
-# applies a user site's custom domain to every project site of the same
-# account — so this repository needs no CNAME file and no custom-domain
-# setting of its own, and the /scuttle/ prefix comes from the repository name.
-# Adding a CNAME here would try to claim the apex from the root site.
+# The domain is a setting of the repository and a DNS record, neither of which
+# is made from here: docs/website.md has the steps. A CNAME file would do
+# nothing, because Pages ignores it when a workflow deploys. Until the domain
+# is connected the same build is served under /scuttle/ of the account's site.
 #
 # Deliberately separate from ci.yml and release.yml: a comma in a paragraph
 # should not rebuild two DMGs and an installer, and a release should not wait
@@ -60,7 +59,7 @@ jobs:
         working-directory: www
 
       # Pulls docs/media in, so the site and the README show the same
-      # recording rather than two copies that drift apart.
+      # screenshots rather than two copies that drift apart.
       - run: npm run build
         working-directory: www
 

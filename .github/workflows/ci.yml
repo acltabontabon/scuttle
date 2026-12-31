@@ -106,8 +106,9 @@ jobs:
 
       # `--all-targets` compiles the library, the binary and every test on this
       # platform, which is the native-compilation check as well as the lint.
+      # `console` adds the command line program Windows installs beside it.
       - name: Lints
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features console -- -D warnings
 
       # Includes the end-to-end suite over fixture filesystems: protected
       # paths, symlink loops, stale findings, quarantine and restore. Every
@@ -116,7 +117,7 @@ jobs:
       - name: Tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      # The Drawer on drives other than the one home is on. The script makes
+      # Quarantine on drives other than the one home is on. The script makes
       # three small disk images, mounts them in a temporary folder and takes
       # them down again.
       - name: Tests on other drives

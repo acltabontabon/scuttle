@@ -193,7 +193,9 @@ impl FailureKind {
             FailureKind::Collision => {
                 "Something was already at the destination, so nothing was overwritten."
             }
-            FailureKind::NoSpace => "There isn't enough room on the drive that holds the Drawer.",
+            FailureKind::NoSpace => {
+                "There isn't enough room on the drive that holds the quarantine folder."
+            }
             FailureKind::ReadOnly => "The drive is read-only.",
             FailureKind::PathTooLong => "Its path is too long for the system to move.",
             FailureKind::CrossVolumeRefused => {

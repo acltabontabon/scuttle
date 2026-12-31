@@ -24,23 +24,19 @@ export function keepInTrayLabel(platform: string): string {
 export function keepInTrayHint(platform: string): string {
   const quit = platform === 'windows' ? 'Alt+F4' : '⌘Q'
   return (
-    `Closing the window leaves Scuttle running behind its ${trayWord(platform)} icon ` +
-    `instead of quitting. Quit Scuttle, from the icon or with ${quit}, still quits ` +
-    'properly, and logging out or shutting down is never held up. Off by default.'
+    `Closing the window leaves Scuttle running behind its ${trayWord(platform)} icon. ` +
+    `Quitting from the icon or with ${quit} still quits, and logging out or shutting down is never held up.`
   )
 }
 
 export const CHECKS_HINT =
-  'At most one look a day, and only when the machine seems able to spare it — ' +
-  'on mains power, not saving battery, and not busy with something else. It goes by ' +
-  'names, sizes and dates, and by the small files that say what a project is. It never ' +
-  'opens yours, so duplicates, near-identical screenshots and archives already unpacked ' +
-  'still need a rummage you start yourself. Nothing is moved or removed.'
+  'At most once a day, on mains power, and only when the computer is not busy. It goes by ' +
+  'names, sizes and dates and never opens your files, so duplicates, near-identical ' +
+  'screenshots and unpacked archives are only found by a scan you start. Nothing is moved.'
 
 export const NOTIFY_HINT =
-  'One quiet summary a day at most, and only when something new has turned up. ' +
-  'It says how many and of what, never a filename or a path. Opening it takes you ' +
-  'to the findings; nothing is touched.'
+  'At most one summary a day, and only when something new was found. It says how much and ' +
+  'of what kind, never a file name or a path.'
 
 /**
  * Why a dependent setting cannot be turned on yet.
@@ -51,16 +47,16 @@ export const NOTIFY_HINT =
  */
 export function needsTray(platform: string): string {
   return (
-    `Needs Scuttle to stay in the ${trayWord(platform)}, since a check can only ` +
-    'happen while it is still running.'
+    `Needs Scuttle to stay in the ${trayWord(platform)}: a check can only ` +
+    'happen while it is running.'
   )
 }
 
 export const NEEDS_CHECKS =
-  'Needs background checks, since there would be nothing to tell you about.'
+  'Needs background checks.'
 
 /**
- * When an expired drawer item actually goes.
+ * When something expired in quarantine is actually removed.
  *
  * Retention itself does not depend on this setting — an item expires after
  * exactly the days it was given either way. What changes is when the deletion
@@ -69,16 +65,14 @@ export const NEEDS_CHECKS =
  */
 export function expiryHint(backgroundMode: boolean): string {
   return backgroundMode
-    ? 'Expired items are deleted shortly after that while Scuttle is running.'
-    : 'Expired items are deleted the next time Scuttle starts.'
+    ? 'Expired items are removed shortly after that while Scuttle is running.'
+    : 'Expired items are removed the next time Scuttle starts.'
 }
 
 export function launchAtLoginHint(platform: string): string {
   return platform === 'windows'
-    ? 'Starts Scuttle in the background when you sign in, through the ordinary ' +
-        'per-user startup list. No service, no administrator rights.'
-    : 'Starts Scuttle in the background when you log in, as a normal login item. ' +
-        'No installer, no background service, no administrator rights.'
+    ? 'Starts Scuttle in the background when you sign in, through the per-user startup list.'
+    : 'Starts Scuttle in the background when you log in, as an ordinary login item.'
 }
 
 /** Shown when a setting is on but the system is not cooperating. */
@@ -86,14 +80,13 @@ export function trouble(status: BackgroundStatus, platform: string): string | nu
   if (status.mode && !status.tray_alive) {
     return (
       `Scuttle could not put an icon in the ${trayWord(platform)}, so closing the ` +
-      'window still quits. Nothing is wrong with your files — this is Scuttle ' +
-      'failing to appear, not something it found.'
+      'window still quits. Your files are not affected.'
     )
   }
   if (status.notify && status.notifications_permitted === false) {
     return (
       'Your system is not allowing Scuttle to send notifications. Background ' +
-      'checks still run; you will see what turned up next time you open the window.'
+      'checks still run; the results are there the next time you open the window.'
     )
   }
   return null
@@ -125,10 +118,10 @@ export function pauseState(
  */
 export function standing(status: BackgroundStatus, nowUnix: number): string {
   if (!status.mode) return 'Off. Closing the window quits Scuttle.'
-  if (!status.checks) return 'Scuttle stays in place, and looks around only when you ask.'
+  if (!status.checks) return 'Scuttle keeps running, and scans only when you ask.'
   if (status.paused_until_unix > nowUnix) return 'Paused until tomorrow.'
-  if (status.last_check_unix === 0) return `Nothing looked at yet. ${status.waiting_because}`
-  return `Last look ${whenish(nowUnix - status.last_check_unix)}. ${status.waiting_because}`
+  if (status.last_check_unix === 0) return `No background check yet. ${status.waiting_because}`
+  return `Last background check ${whenish(nowUnix - status.last_check_unix)}. ${status.waiting_because}`
 }
 
 /** Rough on purpose: a status line does not need the minute. */
@@ -143,16 +136,13 @@ export function whenish(secondsAgo: number): string {
 }
 
 /**
- * What the findings screen says when the last scan was a background check.
- *
- * The point is the second sentence. Without it, an empty Copies pile reads as
- * "you have no duplicates" when what actually happened is that nobody looked.
+ * What is said when the last scan was a background check. Without it, no
+ * duplicates would read as "there are none" when nobody looked.
  */
 export const GLANCE_CAVEAT =
-  'This was a background check. It never opens your files, so duplicates, near-identical ' +
-  'screenshots and archives already unpacked are not in here. A rummage you start looks ' +
-  'for those too.'
+  'These results come from a background check, which never opens your files. Duplicates, ' +
+  'near-identical screenshots and unpacked archives are only found by a scan you start.'
 
 export const CANCELLED_CAVEAT =
-  'This look was stopped part-way. What turned up is real; what is missing was ' +
-  'simply never reached.'
+  'The last scan was stopped before it was done. What it found is listed; the rest was not ' +
+  'looked at.'

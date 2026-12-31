@@ -20,7 +20,7 @@
 //!
 //! Links are never followed and other filesystems are never entered.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -243,6 +243,7 @@ impl Measurements {
             effort,
             seen: Some(&self.seen),
             cancel,
+            without: None,
         };
         let tree = Arc::new(measure_with(root, protected, reading));
         if let Ok(mut trees) = self.trees.lock() {
@@ -277,6 +278,8 @@ struct Reading<'a> {
     effort: Effort,
     seen: Option<&'a Seen>,
     cancel: Cancel<'a>,
+    /// Left out: somebody measured these already, or they are not part of it.
+    without: Option<&'a HashSet<PathBuf>>,
 }
 
 struct Walk<'a> {
@@ -304,8 +307,29 @@ pub fn measure(
         effort,
         seen: None,
         cancel,
+        without: None,
     };
     measure_with(root, protected, reading)
+}
+
+/// What a folder holds besides `without`. Only for adding up: what is in there
+/// is not looked at for anything that has to stay, so nothing may be moved on
+/// the strength of it.
+pub fn measure_the_rest(
+    root: &Path,
+    without: &HashSet<PathBuf>,
+    effort: Effort,
+    cancel: Cancel<'_>,
+) -> Totals {
+    let reading = Reading {
+        effort,
+        seen: None,
+        cancel,
+        without: Some(without),
+    };
+    measure_with(root, &ProtectedPaths::without_rules(), reading)
+        .total()
+        .clone()
 }
 
 fn measure_with(root: &Path, protected: &ProtectedPaths, reading: Reading<'_>) -> Tree {
@@ -464,6 +488,11 @@ impl<'a> Walk<'a> {
                 record.complete = false;
                 continue;
             };
+            if let Some(without) = self.reading.without {
+                if without.contains(&entry.path()) {
+                    continue;
+                }
+            }
             let name = entry.file_name();
             // Does not follow a link at the end of the path.
             let meta = match entry.metadata() {

@@ -4,486 +4,567 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Scuttle — less clutter, more possibility</title>
+    <title>Scuttle: intelligent disk cleanup for developers</title>
     <meta
       name="description"
-      content="A desktop app for macOS and Windows that finds what is taking up space — old builds inside projects you still work on, caches, leftovers of games and apps you removed, installers, duplicates — shows you why it noticed each one, and never moves anything you have not seen."
+      content="Find stale builds, abandoned caches and forgotten artifacts across your machine. Scuttle explains every finding, moves nothing you have not reviewed, and keeps a way back. Free and open source for macOS and Windows."
     />
-    <link rel="canonical" href="https://acltabontabon.com/scuttle/" />
+    <link rel="canonical" href="https://scuttle.aclt.dev/" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Scuttle" />
-    <meta property="og:url" content="https://acltabontabon.com/scuttle/" />
-    <meta property="og:title" content="Scuttle — less clutter, more possibility" />
-    <meta
-      property="og:description"
-      content="Old builds, caches and leftovers pile up on every Mac and PC. See what turned up and why, choose what goes, and put it back while it is still in the Drawer."
-    />
-    <meta property="og:image" content="https://acltabontabon.com/scuttle/social.png" />
-    <meta property="og:image:alt" content="Scuttle, a small round crab-like creature, sitting on warm paper beside the word Scuttle." />
+    <meta property="og:url" content="https://scuttle.aclt.dev/" />
+    <meta property="og:title" content="Scuttle. Build more. Leave less." />
+    <meta property="og:description" content="Intelligent disk cleanup for developers. Free and open source for macOS and Windows." />
+    <meta property="og:image" content="https://scuttle.aclt.dev/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Scuttle. Build more. Leave less. Beside it, the application showing how much of a project is build output." />
     <meta name="twitter:card" content="summary_large_image" />
 
+    <link rel="icon" href="./favicon.ico" sizes="32x32" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
-    <meta name="theme-color" content="#f5f2eb" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1d1916" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111514" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Scuttle",
+        "description": "Intelligent disk cleanup for developers.",
+        "url": "https://scuttle.aclt.dev/",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS 10.15 or later, Windows 10 or later",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "sameAs": "https://github.com/acltabontabon/scuttle"
+      }
+    </script>
 
     <link rel="stylesheet" href="./src/styles.css" />
   </head>
 
-  <body data-tone="paper">
+  <body>
     <a class="skip" href="#main">Skip to content</a>
 
-    <!-- How far down the page you are, drawn as a thread of ink. -->
-    <div class="thread" aria-hidden="true"><span id="thread"></span></div>
-
-    <div class="masthead-sentinel" aria-hidden="true"></div>
-    <header class="masthead" id="masthead">
-      <a class="wordmark" href="#main" aria-label="Scuttle, home">
-        <svg class="mark" viewBox="0 0 24 20" width="26" height="22" aria-hidden="true" focusable="false">
-          <path d="M12 3 C17 3 20 6.4 20 11 L20 14.6 L4 14.6 L4 11 C4 6.4 7 3 12 3 Z" fill="currentColor" />
-          <circle cx="9.4" cy="10.2" r="1.9" fill="var(--honey)" />
-          <circle cx="14.6" cy="10.2" r="1.9" fill="var(--honey)" />
-          <path d="M4.6 14.6 L1.6 17.8 M8 14.6 L6 18.4 M19.4 14.6 L22.4 17.8 M16 14.6 L18 18.4"
-                stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none" />
-        </svg>
-        <span>Scuttle</span>
-      </a>
-      <nav class="masthead-links" aria-label="On this page">
-        <a href="#rummage">Rummage</a>
-        <a href="#review">Review</a>
-        <a href="#drawer-section">Drawer</a>
-        <a href="#questions">Questions</a>
-        <a class="masthead-get" href="#get">Get Scuttle</a>
-      </nav>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="#main" aria-label="Scuttle, top of the page">
+          <svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true"><path d="M27 7L27 15L17.3 15L13 19.3L13 27.2L20.6 32.7L25 29L39 29L43.4 32.7L51 27.2L51 19.3L46.7 15L37 15L37 7L50 7L59 16L59 31.2L49 38.5L49 42L41 50L23 50L15 42L15 38.5L5 31.2L5 16L14 7ZM12.4 43.2L17.6 48.4L13 52.2L13 59L5 59L5 48.6ZM51.6 43.2L46.4 48.4L51 52.2L51 59L59 59L59 48.6Z" /></svg>
+          <span>Scuttle</span>
+        </a>
+        <nav aria-label="On this page">
+          <a href="#developers">Developers</a>
+          <a href="#agents">AI agents</a>
+          <a href="#safety">Safety</a>
+          <a href="#cli">Command line</a>
+          <a href="#questions">FAQ</a>
+        </nav>
+        <a class="button small" href="#install">Download</a>
+      </div>
     </header>
 
     <main id="main">
-      <!-- =================================================================
-           THE FLOOR. The headline, the download, and Scuttle itself walking
-           along the bottom of the screen, watching wherever you point.
-      ================================================================== -->
-      <section class="hero" id="top">
-        <div class="hero-strewn" id="strewn" aria-hidden="true"></div>
-
-        <div class="hero-words">
-          <p class="overline reveal">A little room to breathe · macOS &amp; Windows</p>
-          <h1 class="hero-title" id="hero-title">
-            Less clutter. <br /><em>More possibility.</em>
-          </h1>
-
-          <p class="lede reveal">
-            Last spring’s builds, in a project you opened this morning.
-            Installers that did their job. Folders of games you removed months
-            ago. <strong>Scuttle</strong> rummages through the corners where
-            that collects and shows you what turned up — and why it noticed.
+      <!-- ============================ Hero ============================ -->
+      <section class="hero">
+        <div class="wrap">
+          <p class="name">Scuttle.</p>
+          <h1>Build more. <span>Leave less.</span></h1>
+          <p class="lede">
+            Intelligent disk cleanup for developers. Find stale builds, abandoned caches, and
+            forgotten artifacts across your machine.
           </p>
 
-          <!-- Filled in by downloads.js. The markup is a real, working link
-               for anyone without scripting. -->
-          <div class="download reveal" id="download" data-state="static">
-            <a class="button primary magnetic" id="download-primary"
-               href="https://github.com/acltabontabon/scuttle/releases/latest">
-              <span id="download-primary-label">Get Scuttle</span>
-              <span class="button-note" id="download-primary-note">from the releases page</span>
+          <!-- Working links as they are. downloads.js points them at the files
+               of the latest release. -->
+          <div class="actions" id="download">
+            <a class="button primary" id="download-macos" href="https://github.com/acltabontabon/scuttle/releases/latest">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2.5v7.6M4.6 7 8 10.3 11.4 7M3 13.2h10" /></svg>
+              Download for macOS
             </a>
-            <details class="picker" id="download-picker">
-              <summary>Other systems</summary>
-              <ul class="picker-list" id="download-list">
-                <li><a href="https://github.com/acltabontabon/scuttle/releases/latest" data-slug="macos-apple-silicon"><b>macOS</b><span>Apple silicon — M1 and later</span></a></li>
-                <li><a href="https://github.com/acltabontabon/scuttle/releases/latest" data-slug="macos-intel"><b>macOS</b><span>Intel</span></a></li>
-                <li><a href="https://github.com/acltabontabon/scuttle/releases/latest" data-slug="windows-x64-setup"><b>Windows</b><span>10 or 11, 64-bit</span></a></li>
-              </ul>
-              <p class="picker-foot">Not sure which Mac? Apple menu → About This Mac. “Apple M1” or later means Apple silicon.</p>
-            </details>
+            <a class="button primary" id="download-windows" href="https://github.com/acltabontabon/scuttle/releases/latest">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2.5v7.6M4.6 7 8 10.3 11.4 7M3 13.2h10" /></svg>
+              Download for Windows
+            </a>
+            <a class="button" href="https://github.com/acltabontabon/scuttle">View on GitHub</a>
           </div>
-          <p class="promise reveal">Free &amp; open source. Your files stay put until you decide.</p>
+          <p class="note" id="download-note">macOS 10.15 or later, Windows 10 or later. <a href="#install">All downloads</a></p>
+
+          <ul class="promises">
+            <li>Free and open source</li>
+            <li>Local-first</li>
+            <li>No telemetry</li>
+            <li>No account required</li>
+            <li>Recoverable cleanup</li>
+          </ul>
         </div>
 
-        <!-- Scuttle, on the floor. Decorative: everything it says is also
-             said in words on the page. -->
-        <div class="floor" id="floor" aria-hidden="true">
-          <div class="critter" id="critter">
-            <div class="bubble" id="bubble"></div>
-            <svg class="creature" viewBox="0 0 100 86" width="132" height="114">
-              <g class="claw claw-left"><path d="M32 44 L20 35" /><circle class="pincer" cx="18.5" cy="33.5" r="5" /><circle class="nip" cx="21.5" cy="30" r="2.6" /></g>
-              <g class="claw claw-right"><path d="M68 44 L80 35" /><circle class="pincer" cx="81.5" cy="33.5" r="5" /><circle class="nip" cx="78.5" cy="30" r="2.6" /></g>
-              <g class="legs"><path class="leg l1" d="M32 56 L10 62" /><path class="leg l2" d="M37 60 L17 75" /><path class="leg l3" d="M43 62 L31 83" /></g>
-              <g class="legs" transform="translate(100, 0) scale(-1, 1)"><path class="leg l1" d="M32 56 L10 62" /><path class="leg l2" d="M37 60 L17 75" /><path class="leg l3" d="M43 62 L31 83" /></g>
-              <g class="shell">
-                <path d="M50 20 C67 20 79 31 79 46 L79 62 L21 62 L21 46 C21 31 33 20 50 20 Z" />
-                <g class="eyes"><ellipse class="eye" cx="42" cy="45" rx="5.4" ry="5.4" /><ellipse class="eye" cx="58" cy="45" rx="5.4" ry="5.4" /></g>
-              </g>
-            </svg>
-            <span class="critter-shadow"></span>
-          </div>
-          <p class="floor-hint" id="floor-hint">psst — it follows you. Click it.</p>
-        </div>
-
-        <a class="scroll-cue" href="#rummage" aria-label="Scroll to how it works"><span></span></a>
-      </section>
-
-      <!-- =================================================================
-           ONE: THE RUMMAGE. A pinned stage. As you scroll, a floor of loose
-           things is swept, sorted and settled into piles.
-      ================================================================== -->
-      <section class="rummage" id="rummage" aria-labelledby="rummage-title">
-        <div class="rummage-stage" id="rummage-stage">
-          <div class="rummage-words">
-            <p class="kicker"><span>01</span> It rummages</p>
-            <h2 id="rummage-title">
-              <span class="swap" data-step="0">Your computer leaves stuff <em>everywhere.</em></span>
-              <span class="swap" data-step="1">Scuttle looks in the <em>corners.</em></span>
-              <span class="swap" data-step="2">And sorts what it finds into <em>piles.</em></span>
-            </h2>
-            <p class="rummage-note">
-              Your projects, caches, Downloads, application support,
-              screenshots and game libraries. A tidy machine comes back saying
-              so.
-            </p>
-            <p class="counter"><span id="files-seen">0</span> files looked at · <b>nothing touched</b></p>
-          </div>
-
-          <div class="rummage-floor" id="rummage-floor">
-            <!-- Without scripting, the real findings screen stands in for
-                 the animated floor. -->
-            <img class="rummage-still" src="./media/ui-findings.jpg" width="1180" height="800" loading="lazy"
-                 alt="What turned up in Scuttle: how much could be freed, what is recommended, up for review or protected, and the first project with its builds." />
-            <div class="sweep" id="sweep" aria-hidden="true"></div>
-            <div class="pile-labels" aria-hidden="true">
-              <span data-pile="0"><b>Old builds</b><i>18.4 GB</i></span>
-              <span data-pile="1"><b>Leftovers</b><i>6.4 GB</i></span>
-              <span data-pile="2"><b>Installers</b><i>2.1 GB</i></span>
-              <span data-pile="3"><b>Copies</b><i>812 MB</i></span>
-            </div>
-          </div>
+        <div class="wrap wide">
+          <figure class="shot">
+            <picture>
+              <source srcset="./media/developer-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./media/developer-light.webp" width="2240" height="1480" fetchpriority="high"
+                   alt="The Developer page of Scuttle. Nine projects are listed with their last activity, generated output and what could be freed. One is open: a Rust game somebody works on today, where output of another Rust version, old incremental caches and a release build from two months ago are recommended and selected, 22.3 GB in all. The current debug build is not." />
+            </picture>
+            <figcaption>The application, with sample data.</figcaption>
+          </figure>
         </div>
       </section>
 
-      <!-- =================================================================
-           TWO: THE REVIEW. It shows its working, and nothing moves until you
-           have seen exactly what will. This one you can use.
-      ================================================================== -->
-      <section class="review" id="review" aria-labelledby="review-title">
-        <header class="section-head reveal">
-          <p class="kicker"><span>02</span> It shows its working</p>
-          <h2 id="review-title">Every find comes with <em>its reasons.</em><br />Every move, with a look first.</h2>
-          <p class="section-lede">
-            Scuttle keeps three questions apart: how sure it is about what
-            something is, what it costs you if it goes, and whether that's
-            yours to decide. Your own files always are.
-          </p>
-        </header>
-
-        <div class="review-cards">
-          <figure class="card finding reveal tilt" aria-label="An example finding as Scuttle presents it">
-            <div class="card-head">
-              <span class="glyph-chip" aria-hidden="true">
-                <svg viewBox="0 0 28 26" width="26" height="24"><path d="M9.6 7.2 L4 13.4 L9.6 19.8"/><path d="M18.4 7 L24 13.4 L18.4 19.8"/><path d="M15.6 4.4 L12.4 22.4"/></svg>
-              </span>
-              <span class="card-name">Output from another Rust version</span>
-              <span class="card-size">11.2 GB</span>
-            </div>
-            <p class="card-say">You still work on this project. You no longer use the compiler that made this part of it.</p>
-            <p class="card-label">Why Scuttle noticed</p>
-            <ul class="reasons">
-              <li>Cargo’s own records are inside</li>
-              <li>Another Rust version made these</li>
-              <li>It last built something here 40 days ago</li>
-              <li class="against">You are working on this project</li>
-            </ul>
-            <div class="dials">
-              <span><b>How sure</b><i class="dial" style="--v:.86"></i>High</span>
-              <span><b>If it goes</b><i class="dial" style="--v:.3"></i>Made again</span>
-              <span><b>Who decides</b><i class="dial" style="--v:1"></i>You</span>
-            </div>
-          </figure>
-
-          <figure class="card sheet reveal" id="sheet" aria-label="Try it: the review before a move">
-            <p class="sheet-title">Before anything moves</p>
-            <p class="sheet-summary">One thing, 18.0 MB, would go to the Drawer.</p>
-            <div class="sheet-item">
-              <div class="card-head"><span class="card-name">chapter-draft.pdf</span><span class="card-size">18.0 MB</span></div>
-              <p class="sheet-path" id="sheet-path">~/Downloads/chapter-draft.pdf</p>
-              <p class="sheet-shape">One file · Your file</p>
-              <div class="flyer" id="flyer" aria-hidden="true">
-                <svg viewBox="0 0 28 26" width="34" height="32"><rect x="5" y="2.5" width="18" height="21" rx="2"/><path d="M9 9 H19 M9 13 H19 M9 17 H15"/></svg>
-              </div>
-            </div>
-            <label class="caution">
-              <input type="checkbox" id="caution" />
-              <span><b>Changed 2 days ago.</b> You may still be using it. <i>I understand, move it anyway.</i></span>
-            </label>
-            <div class="sheet-foot">
-              <p class="sheet-where">Nothing is deleted. Restore it while it is still in the drawer — to where it was, never over anything newer.</p>
-              <button type="button" class="button primary" id="sheet-move" disabled>Move it to the Drawer</button>
-            </div>
-            <div class="sheet-done" id="sheet-done" role="status" aria-live="polite"></div>
-            <figcaption class="try">↑ Go on — try it. Nothing here touches your files.</figcaption>
-          </figure>
-        </div>
-
-        <!-- Installed applications: shown, never swept. -->
-        <div class="apps reveal" aria-labelledby="apps-title">
-          <div class="apps-words">
-            <h3 id="apps-title">Installed apps are <em>left alone.</em></h3>
+      <!-- ======================= How it piles up ====================== -->
+      <section class="band" aria-labelledby="demo-title">
+        <div class="wrap split">
+          <div class="words">
+            <h2 id="demo-title">Every build leaves something behind.</h2>
             <p>
-              Scuttle recognises an application by how it is built — an updater
-              beside its versions, a program beside its libraries, an app
-              bundle — whatever a registry says and whether or not it's
-              running. It is never suggested, and never swept up with anything
-              else.
+              A new compiler makes the old output useless. A branch in a second checkout builds
+              everything again. None of it is cleaned up when you move on.
             </p>
-          </div>
-          <div class="apps-art" id="apps-art" aria-hidden="true">
-            <div class="app-tile"><span class="app-dome"></span><i></i><b>Chat.app</b></div>
-            <div class="app-tile"><span class="app-dome"></span><i></i><b>Editor</b></div>
-            <div class="app-tile"><span class="app-dome"></span><i></i><b>Game</b></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- =================================================================
-           THREE: THE DRAWER. The page goes dark, the drawer slides out, and
-           what you chose drops in. And one comes back out.
-      ================================================================== -->
-      <section class="drawer-section" id="drawer-section" data-tone="night" aria-labelledby="drawer-title">
-        <div class="drawer-stage" id="drawer-stage">
-          <div class="drawer-words">
-            <p class="kicker"><span>03</span> It goes in the drawer</p>
-            <h2 id="drawer-title">Nothing is deleted. <em>It's put away.</em></h2>
             <p>
-              Picked things move to a holding folder on the same drive, so 50 GB
-              takes a moment, and Scuttle writes down where each came from.
-              Putting one back is one button — into the folder it left,
-              recreated if it's gone, beside anything newer rather than over
-              it.
-            </p>
-            <p class="quiet">
-              What can be built or downloaded again lets itself go after the
-              days you choose. Everything else stays until you say.
+              Work on this repository for a while, then see what Scuttle would recommend, and what
+              it would leave alone.
             </p>
           </div>
 
-          <div class="cabinet" id="cabinet" aria-hidden="true">
-            <div class="cabinet-top"></div>
-            <div class="drawer3d" id="drawer3d">
-              <div class="drawer-inside">
-                <div class="drawer-items" id="drawer-items"></div>
-              </div>
-              <div class="drawer-face">
-                <span class="drawer-handle"></span>
-                <span class="drawer-label">The drawer</span>
-              </div>
+          <div class="demo" id="demo">
+            <div class="demo-head">
+              <p><b>silakbo</b> <span id="demo-day">after six weeks of work</span></p>
+              <p id="demo-total">64.1 GB</p>
             </div>
-            <div class="cabinet-base"></div>
+            <div class="demo-bar" id="demo-bar" aria-hidden="true">
+              <i data-state="kept" style="flex-grow: 1.4"></i>
+              <i data-state="review" style="flex-grow: 24.6"></i>
+              <i data-state="recommended" style="flex-grow: 28.3"></i>
+              <i data-state="recommended" style="flex-grow: 9.8"></i>
+            </div>
+            <table>
+              <caption class="hidden">What is in the repository, and what Scuttle says about it</caption>
+              <tbody id="demo-rows">
+                <tr><th scope="row">Source, history and assets</th><td>1.4 GB</td><td data-state="kept">Never listed</td></tr>
+                <tr><th scope="row">Debug build</th><td>24.6 GB</td><td data-state="review">Review: in use</td></tr>
+                <tr><th scope="row">Output of an older compiler</th><td>28.3 GB</td><td data-state="recommended">Recommended</td></tr>
+                <tr><th scope="row">Build in a quiet worktree</th><td>9.8 GB</td><td data-state="recommended">Recommended</td></tr>
+              </tbody>
+            </table>
+            <div class="demo-actions" id="demo-actions" hidden>
+              <button type="button" data-do="build">Build</button>
+              <button type="button" data-do="update">Update compiler</button>
+              <button type="button" data-do="worktree">Open a worktree</button>
+              <button type="button" data-do="wait">Wait two weeks</button>
+              <button type="button" data-do="clean" class="go">Clean up</button>
+            </div>
+            <p class="demo-say" id="demo-say" role="status">
+              The build you use stays. What an older compiler made, and what sits in a checkout
+              nobody returned to, can go.
+            </p>
           </div>
         </div>
+        <p class="wrap fine">An illustration with made-up sizes. It follows the rules the application does.</p>
       </section>
 
-      <!-- =================================================================
-           FOUR: THE BURROW. The tray icon, and what lives behind it.
-      ================================================================== -->
-      <section class="burrow-section" id="burrow" aria-labelledby="burrow-title">
-        <div class="burrow-words reveal">
-          <p class="kicker"><span>04</span> It lives in the corner</p>
-          <h2 id="burrow-title">A <em>burrow</em> in your menu bar.</h2>
-          <p>
-            If you want it there, Scuttle keeps a small icon in the menu bar or
-            system tray. Click it and Scuttle peeks out with where things
-            stand. It never starts anything by being opened, never shouts, and
-            goes quiet the moment you ask it to.
-          </p>
-          <p class="quiet">Off by default. So is checking on its own.</p>
-        </div>
-
-        <div class="desk reveal" aria-label="Try it: a pretend menu bar with Scuttle's icon">
-          <div class="menubar">
-            <span class="menubar-apple" aria-hidden="true"></span>
-            <span class="menubar-menu" aria-hidden="true">Finder  File  Edit  View</span>
-            <span class="menubar-right">
-              <button type="button" class="tray" id="tray" aria-expanded="false" aria-controls="burrow-pop" aria-label="Scuttle's tray icon">
-                <svg viewBox="0 0 24 20" width="20" height="17" aria-hidden="true"><path d="M12 3 C17 3 20 6.4 20 11 L20 14.6 L4 14.6 L4 11 C4 6.4 7 3 12 3 Z" fill="currentColor"/><path d="M4.6 14.6 L1.6 17.8 M8 14.6 L6 18.4 M19.4 14.6 L22.4 17.8 M16 14.6 L18 18.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
-              </button>
-              <span class="menubar-clock" id="clock" aria-hidden="true">9:41</span>
-            </span>
-          </div>
-          <div class="burrow-pop" id="burrow-pop" data-open="false">
-            <div class="pop-head">
-              <svg class="pop-critter" viewBox="0 0 100 86" width="58" height="50" aria-hidden="true">
-                <g class="claw"><path d="M32 44 L20 35" /><circle class="pincer" cx="18.5" cy="33.5" r="5" /></g>
-                <g class="claw"><path d="M68 44 L80 35" /><circle class="pincer" cx="81.5" cy="33.5" r="5" /></g>
-                <path class="shell-fill" d="M50 20 C67 20 79 31 79 46 L79 62 L21 62 L21 46 C21 31 33 20 50 20 Z" />
-                <ellipse class="eye" cx="42" cy="45" rx="5.4" ry="5.4" /><ellipse class="eye" cx="58" cy="45" rx="5.4" ry="5.4" />
-              </svg>
-              <p class="pop-line" id="pop-line">I found things. I have questions.</p>
-            </div>
-            <dl class="pop-facts">
-              <dt>Last look</dt><dd>3 days ago</dd>
-              <dt>Worth a look</dt><dd>23 · 4 suggested</dd>
-              <dt>In the Drawer</dt><dd>Nothing</dd>
-            </dl>
-            <div class="pop-actions">
-              <span class="pop-primary">Open Scuttle</span>
-              <span>View the Drawer</span><span>Rummage now</span>
-              <span>Settings</span><span>Quit Scuttle</span>
-            </div>
-          </div>
-          <p class="desk-hint">Click the little crab up there ↗</p>
-        </div>
-      </section>
-
-      <!-- =================================================================
-           THE REAL THING. The recording, in a window that straightens up as
-           it arrives.
-      ================================================================== -->
-      <section class="showcase" id="showcase" aria-labelledby="showcase-title">
-        <h2 class="showcase-title reveal" id="showcase-title">A little space.<br /><em>A clearer view.</em></h2>
-        <p class="showcase-lede reveal">One button to look around. Everything grouped by the project, game or app it belongs to,
-          with a reason and a price. The Drawer keeps a way back until you say otherwise.</p>
-        <div class="preview-switch" role="group" aria-label="Interface preview">
-          <button type="button" data-preview="home" aria-pressed="false" disabled>Where it begins</button>
-          <button type="button" data-preview="findings" aria-pressed="true" disabled>What turned up</button>
-          <button type="button" data-preview="project" aria-pressed="false" disabled>And why</button>
-          <button type="button" data-preview="review" aria-pressed="false" disabled>Before anything moves</button>
-          <button type="button" data-preview="drawer" aria-pressed="false" disabled>The way back</button>
-        </div>
-        <div class="window3d" id="window3d">
-          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-          <figure class="window-body" id="hero-figure">
-            <img id="hero-media" src="./media/ui-findings.jpg" width="1180" height="800" loading="lazy"
-                 alt="What turned up: how much could be freed, what is recommended, up for review or protected, and the first project with its builds." />
-            <button type="button" class="play" id="hero-play" hidden>
-              <span class="play-icon" aria-hidden="true"></span>
-              <span id="hero-play-label">Play recorded walkthrough</span>
-            </button>
+      <!-- ========================= Developers ========================= -->
+      <section id="developers" aria-labelledby="developers-title">
+        <div class="wrap">
+          <header class="head">
+            <h2 id="developers-title">It knows what built what.</h2>
+            <p>
+              A folder called <code>build</code> proves nothing, and neither does its age. Scuttle
+              reads what the build tool itself wrote down, and says how it knows.
+            </p>
+          </header>
+          <figure class="shot">
+            <picture>
+              <source srcset="./media/cleanup-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./media/cleanup-light.webp" width="2240" height="1480" loading="lazy"
+                   alt="The Cleanup page with details of one finding: debug output from another Rust version, 11.2 GB, recommended. It lists the evidence, what happens if it goes, and which 214 pieces of the folder it is." />
+            </picture>
           </figure>
-        </div>
-        <p class="frame-caption" id="hero-caption">Interface preview with sample data. The recorded walkthrough shows an earlier version.</p>
-      </section>
-
-      <!-- =================================================================
-           Questions people actually have.
-      ================================================================== -->
-      <section class="questions" id="questions" aria-labelledby="questions-title">
-        <header class="section-head reveal">
-          <p class="kicker"><span>?</span> Reasonable questions</p>
-          <h2 id="questions-title">You probably want to <em>know…</em></h2>
-        </header>
-
-        <div class="qa">
-          <details class="q reveal" open>
-            <summary>Does it delete anything by itself?</summary>
-            <div><p>
-              A scan never moves or deletes your files. Moving something to the
-              drawer follows your review; emptying it is a separate action you
-              confirm. Only eligible files that can be rebuilt or downloaded
-              again expire automatically, after the retention period you choose.
-              Your own files, application data, and items moved past a caution
-              stay until you remove them.
-            </p></div>
-          </details>
-          <details class="q reveal">
-            <summary>What does it look for?</summary>
-            <div><p>
-              Old build output and caches in your projects, what coding agents
-              leave around, games and apps you removed, installers that already
-              did their job, archives you unpacked, byte-identical copies,
-              temporary files, and screenshots nobody looked at again. What it
-              can't name goes under Other findings rather than being dressed
-              up as a conclusion. <a href="https://github.com/acltabontabon/scuttle/blob/main/docs/detection.md">The whole list</a> says what counts as proof for each.
-            </p></div>
-          </details>
-          <details class="q reveal">
-            <summary>Is it safe to run on my projects?</summary>
-            <div><p>
-              It reads the small files that say what a project is and runs
-              nothing, not even Git. Source code, anything Git tracks, agent
-              instructions, memories and conversations, credentials and local
-              databases stay where they are. If one of those sits inside a
-              build folder, the whole folder stays. So does a build that is
-              running. You can also switch projects off in Settings.
-            </p></div>
-          </details>
-          <details class="q reveal">
-            <summary>Could it break an app?</summary>
-            <div><p>
-              It's built not to. Anything shaped like an installed or portable
-              application is recognised and left out of suggestions and
-              batches. You can still move an application folder yourself, one
-              at a time, with a plain warning that it will probably stop working
-              until you put it back.
-            </p></div>
-          </details>
-          <details class="q reveal">
-            <summary>Does the drawer free up space?</summary>
-            <div><p>
-              Not yet. The drawer is a folder on the same drive, so a held file
-              takes up what it did before. The space comes back when you remove
-              it for good — and not a moment earlier. Scuttle then tells you
-              how much it really was.
-            </p></div>
-          </details>
-          <details class="q reveal">
-            <summary>What if some places couldn’t be scanned?</summary>
-            <div><p>
-              The findings are from the areas Scuttle could check. Open “What can I do?”
-              beside the skipped count for help. Permission issues may need folder access;
-              files that disappeared during the scan may simply have moved or finished
-              downloading. You can review scan folders, retry, or keep browsing the findings.
-              Scuttle reports counts rather than a list of skipped paths.
-            </p><p>
-              On a Mac, check Scuttle in System Settings → Privacy &amp; Security →
-              Files &amp; Folders. Allow only folders you want scanned. Some system folders
-              remain restricted. <a href="https://support.apple.com/guide/security/secddd1d86a6/web">Apple’s guide to folder access</a> explains the controls.
-            </p></div>
-          </details>
-          <details class="q reveal">
-            <summary>Does it phone home?</summary>
-            <div><p>
-              No account, no server, no telemetry. The one request it makes is
-              asking GitHub, about once a day, whether a newer version exists —
-              and it always asks you before downloading or restarting. A switch
-              in Settings turns even that off.
-            </p></div>
-          </details>
-          <details class="q reveal" id="prompt">
-            <summary>Why does my Mac or PC warn me about it?</summary>
+          <div class="points">
             <div>
-              <p>There's no paid code-signing certificate behind it, so neither system can say who made it. Once each:</p>
-              <p><b>macOS</b> — open it from Applications, then System&nbsp;Settings → Privacy&nbsp;&amp;&nbsp;Security → <b>Open Anyway</b>.</p>
-              <p><b>Windows</b> — SmartScreen: <b>More info</b>, then <b>Run anyway</b>. No administrator prompt.</p>
-              <p class="q-foot">Nothing here asks you to switch a protection off. The <a href="https://github.com/acltabontabon/scuttle#installing">installation notes</a> go further.</p>
+              <h3>Finds your projects</h3>
+              <p>
+                Repositories, monorepos, nested projects and Git worktrees, in the usual folders
+                and at the top of your other built-in drives. Add your own, or exclude one.
+              </p>
             </div>
+            <div>
+              <h3>Judges each build by itself</h3>
+              <p>
+                The project you open every day can hold the most stale output. A release from
+                spring can go while today’s debug build stays.
+              </p>
+            </div>
+            <div>
+              <h3>Says what it costs</h3>
+              <p>
+                Another compile, a download, a slower first start, or nothing. You see it before
+                you decide, not after.
+              </p>
+            </div>
+            <div>
+              <h3>Notices what is running</h3>
+              <p>
+                A compiler, dev server or language server at work in a project keeps its output
+                where it is. That is checked again right before anything moves.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================== Agents =========================== -->
+      <section class="band" id="agents" aria-labelledby="agents-title">
+        <div class="wrap">
+          <header class="head">
+            <h2 id="agents-title">Agents build as much as you do.</h2>
+            <p>
+              Often in checkouts nobody goes back to. Scuttle finds the worktrees coding agents made,
+              the builds inside them, and the logs and scratch folders left around.
+            </p>
+          </header>
+          <figure class="shot">
+            <picture>
+              <source srcset="./media/agents-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./media/agents-light.webp" width="2240" height="1480" loading="lazy"
+                   alt="The AI agents view: a Claude Code worktree with a 9.8 GB build, old debug logs, and a Codex worktree with 1.1 GB of installed packages." />
+            </picture>
+          </figure>
+          <div class="columns">
+            <div>
+              <h3>Can be cleaned up</h3>
+              <ul class="list yes">
+                <li>Build output and packages in quiet worktrees</li>
+                <li>Old debug logs and browser recordings</li>
+                <li>Scratch folders of finished sessions, for you to review</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Never offered</h3>
+              <ul class="list no">
+                <li>Repositories, worktrees, branches and uncommitted work</li>
+                <li>Conversations, memories, prompts, skills and checkpoints</li>
+                <li>Settings, MCP configuration and sign-ins</li>
+              </ul>
+            </div>
+          </div>
+          <p class="after">
+            Knows its way around Claude Code, Codex, Gemini CLI, Antigravity, Cursor and OpenCode.
+            That something was written by an agent says nothing about whether you need it.
+          </p>
+        </div>
+      </section>
+
+      <!-- =========================== Stacks =========================== -->
+      <section id="stacks" aria-labelledby="stacks-title">
+        <div class="wrap">
+          <header class="head">
+            <h2 id="stacks-title">What it recognizes.</h2>
+            <p>
+              Each by what only that tool leaves behind.
+              <a href="https://github.com/acltabontabon/scuttle/blob/main/docs/detection.md">The full list</a>
+              says what counts as proof.
+            </p>
+          </header>
+          <dl class="stacks">
+            <div><dt>Rust</dt><dd>Cargo profiles, incremental caches, output of other compiler versions, shared target folders, Tauri bundles</dd></div>
+            <div><dt>JavaScript, TypeScript</dt><dd>Next.js, Nuxt, SvelteKit, Vite, Turborepo, Parcel, Angular, Storybook, installed packages</dd></div>
+            <div><dt>JVM, Android</dt><dd>Gradle and Maven modules, Kotlin sessions, old Gradle caches</dd></div>
+            <div><dt>Python</dt><dd>Bytecode, pytest, mypy and Ruff caches, builds, virtual environments</dd></div>
+            <div><dt>.NET</dt><dd><code>bin</code> and <code>obj</code> across a solution, test results</dd></div>
+            <div><dt>C, C++</dt><dd>CMake and Meson build folders, Visual Studio intermediates</dd></div>
+            <div><dt>Swift, Xcode</dt><dd>Swift packages, DerivedData by project, CocoaPods</dd></div>
+            <div><dt>Package caches</dt><dd>npm, Yarn, pip, NuGet, Cargo, Gradle, Go, Playwright, Puppeteer. pnpm, uv and Maven stores are measured only</dd></div>
+          </dl>
+
+          <div class="columns">
+            <div>
+              <h3>Game development</h3>
+              <p>
+                Unity import and shader caches, Unreal intermediates and derived data, Godot
+                imports, Bevy builds, Blender leftovers. Assets, saves and autosaves stay. A slow
+                import is always yours to decide.
+              </p>
+            </div>
+            <div>
+              <h3>And the rest of the disk</h3>
+              <p>
+                Leftovers of removed applications and games, application caches, old installers,
+                temporary files, exact duplicates, archives already unpacked, old screenshots.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================== Safety =========================== -->
+      <section class="band" id="safety" aria-labelledby="safety-title">
+        <div class="wrap">
+          <header class="head">
+            <h2 id="safety-title">Nothing leaves without a way back.</h2>
+            <p>Four steps. You are asked at the two that matter.</p>
+          </header>
+          <ol class="steps">
+            <li>
+              <h3>Scan</h3>
+              <p>Reads only. Everything stays on your computer.</p>
+            </li>
+            <li>
+              <h3>Review</h3>
+              <p>Every finding is recommended, up for review, or protected, with its reasons. You see each path before it moves.</p>
+            </li>
+            <li>
+              <h3>Quarantine</h3>
+              <p>What you choose moves to a folder on the same drive. Restore it to where it was, never over anything newer.</p>
+            </li>
+            <li>
+              <h3>Remove</h3>
+              <p>Space comes back once you remove it permanently, or when something that can be made again expires.</p>
+            </li>
+          </ol>
+          <div class="pair">
+            <figure class="shot">
+              <picture>
+                <source srcset="./media/review-dark.webp" media="(prefers-color-scheme: dark)" />
+                <img src="./media/review-light.webp" width="2240" height="1480" loading="lazy"
+                     alt="The review before a cleanup: 15 items, 44.7 GB, each with its size, what it consists of and what it costs later." />
+              </picture>
+            </figure>
+            <figure class="shot">
+              <picture>
+                <source srcset="./media/quarantine-dark.webp" media="(prefers-color-scheme: dark)" />
+                <img src="./media/quarantine-light.webp" width="2240" height="1480" loading="lazy"
+                     alt="Quarantine: what is held, where it came from, when it expires, and a button to restore each item. Space held and space freed are shown apart." />
+              </picture>
+            </figure>
+          </div>
+          <div class="points">
+            <div>
+              <h3>Checked twice</h3>
+              <p>Everything is looked at again right before it moves. If it changed, it stays.</p>
+            </div>
+            <div>
+              <h3>Your work stays</h3>
+              <p>A file Git tracks, a <code>.env</code>, a database or a key inside a build folder keeps the folder where it is.</p>
+            </div>
+            <div>
+              <h3>Quarantine is not free space</h3>
+              <p>It is on the same drive, so Scuttle shows what is held and what was really freed as two numbers.</p>
+            </div>
+            <div>
+              <h3>No scare tactics</h3>
+              <p>No health score, no registry cleaning, no “boost”. A tidy machine is told that it is tidy.</p>
+            </div>
+          </div>
+          <p class="after"><a href="https://github.com/acltabontabon/scuttle/blob/main/docs/safety.md">How the safety model works</a></p>
+        </div>
+      </section>
+
+      <!-- ========================= Command line ======================= -->
+      <section id="cli" aria-labelledby="cli-title">
+        <div class="wrap">
+          <div class="split top-aligned">
+            <div class="words">
+              <h2 id="cli-title">Also in your terminal.</h2>
+              <p>
+                The same engine and the same rules, without a window. Commands that only read print
+                JSON when you ask.
+              </p>
+              <p>
+                Cleaning up needs a person at the keyboard: there is no flag that skips the question,
+                and removing anything permanently is left to the application.
+              </p>
+              <p><a href="https://github.com/acltabontabon/scuttle/blob/main/docs/cli.md">Command reference</a></p>
+            </div>
+            <dl class="commands">
+              <div><dt><code>scan</code></dt><dd>Everything, or one folder with <code>--path</code></dd></div>
+              <div><dt><code>projects</code></dt><dd>What each one takes up</dd></div>
+              <div><dt><code>inspect</code></dt><dd>One project, with the evidence</dd></div>
+              <div><dt><code>clean</code></dt><dd><code>--dry-run</code>, or <code>--recommended</code> after a yes</dd></div>
+              <div><dt><code>quarantine list</code></dt><dd>What is held, and where it came from</dd></div>
+              <div><dt><code>restore</code></dt><dd>One item, or a whole cleanup, back to where it was</dd></div>
+              <div><dt><code>history</code></dt><dd>What was cleaned up before</dd></div>
+            </dl>
+          </div>
+          <pre class="terminal" tabindex="0" aria-label="Example session in a terminal"><code><b>$ scuttle projects</b>
+Id             Recommended   Generated    Packages       Total  Project
+e48fe48dfaae        294 MB      483 MB         0 B      483 MB  harbour-lights  (Rust, Bevy; active)
+0ac0ff3b98ec        147 MB      147 MB         0 B      147 MB  fix-fog  (Rust, Bevy; worktree)
+43735365bc76       78.0 MB     78.0 MB         0 B     78.1 MB  tide-tables  (Next.js)
+
+<b>$ scuttle clean --recommended --developer</b>
+    189 MB  ~/Code/harbour-lights/target/debug
+            Only needed if you go back to that Rust version, which would
+            compile it again.
+    147 MB  ~/Code/harbour-lights/.claude/worktrees/fix-fog/target
+            The next build compiles everything again, dependencies included.
+            Nothing is downloaded.
+       <i>… 2 more</i>
+
+4 items, 519 MB
+Move 4 items to quarantine (519 MB)? Type yes to continue: <b>yes</b>
+Moved 4 items to quarantine, 519 MB.
+To undo this: `scuttle restore e5428168`</code></pre>
+        </div>
+      </section>
+
+      <!-- =========================== Install ========================== -->
+      <section class="band" id="install" aria-labelledby="install-title">
+        <div class="wrap">
+          <header class="head">
+            <h2 id="install-title">Install Scuttle.</h2>
+            <p id="release">Free, and licensed under Apache 2.0. <a href="https://github.com/acltabontabon/scuttle/releases">Releases and notes</a></p>
+          </header>
+
+          <ul class="downloads" id="download-list">
+            <li>
+              <a href="https://github.com/acltabontabon/scuttle/releases/latest" data-slug="macos-apple-silicon">
+                <b>macOS, Apple silicon</b><span>M1 and later, macOS 11 or later</span>
+              </a>
+            </li>
+            <li>
+              <a href="https://github.com/acltabontabon/scuttle/releases/latest" data-slug="macos-intel">
+                <b>macOS, Intel</b><span>macOS 10.15 or later</span>
+              </a>
+            </li>
+            <li>
+              <a href="https://github.com/acltabontabon/scuttle/releases/latest" data-slug="windows-x64-setup">
+                <b>Windows</b><span>Windows 10 or 11, 64-bit</span>
+              </a>
+            </li>
+          </ul>
+          <div class="brew">
+            <p>Or with Homebrew on macOS:</p>
+            <div class="copy">
+              <code id="brew">brew install --cask acltabontabon/tap/scuttle</code>
+              <button type="button" id="copy" hidden>Copy</button>
+            </div>
+          </div>
+
+          <div class="columns">
+            <div>
+              <h3>The first time on macOS</h3>
+              <p>
+                Scuttle is not notarized, so macOS cannot say who made it. Open it once from
+                Applications, then go to System Settings, Privacy &amp; Security, and choose
+                <b>Open Anyway</b>.
+              </p>
+            </div>
+            <div>
+              <h3>The first time on Windows</h3>
+              <p>
+                The installer is not signed, so SmartScreen warns about it. Choose <b>More info</b>,
+                then <b>Run anyway</b>. It installs for your account only and needs no administrator.
+              </p>
+            </div>
+          </div>
+          <p class="after">
+            Never switch off a protection to install software, this included.
+            <a href="https://github.com/acltabontabon/scuttle/blob/main/docs/installing.md">Installation notes</a>
+          </p>
+        </div>
+      </section>
+
+      <!-- ============================= FAQ ============================ -->
+      <section id="questions" aria-labelledby="questions-title">
+        <div class="wrap narrow">
+          <header class="head"><h2 id="questions-title">Questions.</h2></header>
+
+          <details open>
+            <summary>Does it delete anything by itself?</summary>
+            <p>
+              A scan never moves or deletes anything. What you confirm goes to quarantine. From
+              there, only what can be built or downloaded again expires, after a number of days you
+              choose. Your own files and application data stay until you remove them.
+            </p>
+          </details>
+          <details>
+            <summary>Is it safe to run on my projects?</summary>
+            <p>
+              It reads the small files that say what a project is and runs nothing, not even Git.
+              Source, anything Git tracks, credentials and local databases are left alone. If one of
+              those sits inside a build folder, the folder is not recommended.
+            </p>
+          </details>
+          <details>
+            <summary>Why did my free space not go up?</summary>
+            <p>
+              Because quarantine is a folder on the same drive. The space comes back when you remove
+              the items permanently, and Scuttle then tells you how much it really was.
+            </p>
+          </details>
+          <details>
+            <summary>Could it break an application?</summary>
+            <p>
+              Installed and portable applications are recognized by how they are built, and are never
+              suggested or selected with anything else. The cache of an application that is running is
+              not recommended either.
+            </p>
+          </details>
+          <details>
+            <summary>What does it send over the network?</summary>
+            <p>
+              No telemetry, no account, no upload. About once a day it asks GitHub whether there is a
+              newer version, which you can switch off. Downloading and installing an update waits for
+              you. <a href="https://github.com/acltabontabon/scuttle/blob/main/docs/privacy.md">Privacy in detail</a>
+            </p>
+          </details>
+          <details>
+            <summary>Can a coding agent clean up through the command line?</summary>
+            <p>
+              It can scan, list and do a dry run, with JSON to read. A cleanup asks for an answer
+              typed at a terminal, there is no option to skip it, and everything goes to quarantine
+              under the same rules as in the application.
+            </p>
+          </details>
+          <details>
+            <summary>What if some places could not be scanned?</summary>
+            <p>
+              Then the result says that it is incomplete and how many places were skipped. On a Mac,
+              allow the folders you want scanned in System Settings, Privacy &amp; Security, Files
+              &amp; Folders.
+            </p>
+          </details>
+          <details>
+            <summary>Is there a Linux version?</summary>
+            <p>Not yet.</p>
           </details>
         </div>
       </section>
 
-      <!-- =================================================================
-           The end: Scuttle waits by a heap, and the heap reacts to you.
-      ================================================================== -->
-      <section class="closing" id="get" aria-labelledby="closing-title">
-        <div class="closing-heap" id="closing-heap" aria-hidden="true"></div>
-        <h2 class="closing-line reveal" id="closing-title">Go on, then.<br /><em>See what it drags out.</em></h2>
-        <p class="closing-download reveal">
-          <a class="button primary big magnetic" id="download-secondary"
-             href="https://github.com/acltabontabon/scuttle/releases/latest">Get Scuttle</a>
-        </p>
-        <p class="closing-small reveal">Free. Open source. macOS &amp; Windows. <a href="https://github.com/acltabontabon/scuttle/blob/main/LICENSE">Apache 2.0</a>.</p>
+      <!-- ========================= Open source ======================== -->
+      <section class="band closing" aria-labelledby="open-title">
+        <div class="wrap">
+          <h2 id="open-title">Built in the open.</h2>
+          <p>
+            Rust, Tauri and React, under Apache 2.0. The rules that decide what may go are in the
+            repository, with their tests. If Scuttle does not know your build tool yet, a detector is
+            a good first contribution.
+          </p>
+          <div class="actions">
+            <a class="button" href="https://github.com/acltabontabon/scuttle">View on GitHub</a>
+            <a class="button plain" href="https://github.com/acltabontabon/scuttle/blob/main/CONTRIBUTING.md">Contribute</a>
+            <a class="button plain" href="https://github.com/acltabontabon/scuttle/issues">Report a problem</a>
+          </div>
+        </div>
       </section>
     </main>
 
-    <footer class="colophon">
-      <nav aria-label="Project links">
-        <a href="https://github.com/acltabontabon/scuttle">Source</a>
-        <a href="https://github.com/acltabontabon/scuttle/releases">Releases</a>
-        <a href="https://github.com/acltabontabon/scuttle/issues">Report a problem</a>
-        <a href="https://github.com/acltabontabon/scuttle/blob/main/CHANGELOG.md">Changelog</a>
-      </nav>
-      <p class="colophon-foot">
-        Built by <a href="https://acltabontabon.com/">acltabontabon</a> ·
-        <a href="https://ko-fi.com/aclt_attic">Buy me a coffee</a> if you like, though Scuttle is free either way.
-      </p>
+    <footer class="foot">
+      <div class="wrap">
+        <p>Scuttle. Build more. Leave less.</p>
+        <nav aria-label="More">
+          <a href="https://github.com/acltabontabon/scuttle/blob/main/docs/using-scuttle.md">User guide</a>
+          <a href="https://github.com/acltabontabon/scuttle/blob/main/docs/privacy.md">Privacy</a>
+          <a href="https://github.com/acltabontabon/scuttle/blob/main/SECURITY.md">Security</a>
+          <a href="https://github.com/acltabontabon/scuttle/releases">Releases</a>
+          <a href="https://github.com/acltabontabon/scuttle/blob/main/LICENSE">Apache 2.0</a>
+          <a href="https://ko-fi.com/aclt_attic">Buy me a coffee</a>
+        </nav>
+      </div>
     </footer>
 
     <script type="module" src="./src/main.js"></script>

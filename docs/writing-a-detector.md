@@ -8,7 +8,7 @@ which is what stops a new detector from being able to do damage.
 There are two places to add something:
 
 - **A build tool, a package cache, a coding agent, a game launcher or engine**:
-  write a [recogniser](#recognisers-builds-caches-games). It says what something
+  write a [recognizer](#recognizers-builds-caches-games). It says what something
   is, and gets every safety question answered for free.
 - **Anything else** (a kind of loose file, a kind of leftover): write a detector.
 
@@ -78,7 +78,7 @@ to decide three things:
   never written into a UI string.
 - **The weight.** Positive argues for cleanup, negative against. Be stingy:
   `UntouchedFor` is capped at 25 no matter how old a file is, because age is
-  weak evidence and a file is not junk for being old.
+  weak evidence and a file is not unnecessary for being old.
 - **The risk floor.** Optional, and one-way. `SaveDataDetected` forces
   `Risk::High`, which routes the finding to inspect-only however confident
   everything else was.
@@ -131,23 +131,23 @@ a program beside its libraries, a `.app` bundle: these are applications,
 whatever a registry says and whether or not they are running. The safety net
 tags them regardless and they can never be suggested, but a detector that
 emits them at all is wrong. The installers detector once did, and moved
-Discord's own program: see "Applications are recognised by their shape" in
+Discord's own program: see "Applications are recognized by their shape" in
 `docs/safety.md`. `NoProcessUsingIt` is shown but weighs nothing, for the
 same reason.
 
 **Do not reclassify something another detector explains.** A path with a cache
 rule is a cache, even when that rule is switched off for this scan. Leaving
-projects out once made the Go build cache reappear as a *ghost* —
+projects out once made the Go build cache reappear as an *application leftover* —
 "go-build is not installed" — which is a worse answer delivered more
 confidently. Check `ctx.cache_rule_owns(path)`.
 
-**Say you don't know.** If attribution fails, `Category::Oddments` with
+**Say you don't know.** If attribution fails, `Category::Oddments` (shown as *Unclassified files*) with
 `EvidenceKind::Unclassified` is a better answer than a confident guess. Scuttle
 is allowed to shrug.
 
-## Recognisers: builds, caches, games
+## Recognizers: builds, caches, games
 
-A recogniser lives in `src-tauri/src/workshop/`. It gets a folder and returns the
+A recognizer lives in `src-tauri/src/workshop/`. It gets a folder and returns the
 **units** in it that a tool made. This is the one for Meson, slightly shortened:
 
 ```rust
@@ -195,7 +195,7 @@ What you say about a unit:
 
 What you do **not** do: decide by age, measure, look for tracked files, ask what
 is running, or decide whether it is recommended. `check` does that for all of
-them, and does it again, starting from your recogniser, right before a move. So
+them, and does it again, starting from your recognizer, right before a move. So
 the same folder must give the same units with the same ids every time.
 
 Do not run the tool, and do not pick single files out of a folder it manages

@@ -56,7 +56,7 @@ and use today's date, the day you are cutting it.
 
 This section becomes the release body. There is nowhere else to write release
 notes, which is the point: `scripts/release-notes.mjs` reads this file, adds
-the Scuttle header and recorded demo, platform download links, installation
+the Scuttle header and a screenshot, platform download links, installation
 help and checksums, and that is the whole release page. A `### Highlights`
 section stays visible; the following Added, Fixed and Changed sections fold
 into **All fixes & improvements**. Images and guides are pinned to the release

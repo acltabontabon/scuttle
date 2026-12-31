@@ -13,13 +13,13 @@ vi.mock('@/lib/ipc', () => ({ api: {
   chooseFolder: vi.fn(async () => '/fixture/custom'),
 } }))
 const saved = vi.fn()
-function Fixture({ enabled = false }: { enabled?: boolean }) {
+function Fixture({ enabled = false, roots = [] }: { enabled?: boolean; roots?: string[] }) {
   const [settings, setSettings] = useState({ ...SETTINGS, dependency_caches: { ...SETTINGS.dependency_caches, enabled } })
   const patch = async (change: SettingsChange) => {
     const changes = typeof change === 'function' ? change(settings) : change
     saved(changes); setSettings({ ...settings, ...changes }); return true
   }
-  return <DependencyCaches settings={settings} patch={patch} commonProjects={['/fixture/Projects']} />
+  return <DependencyCaches settings={{ ...settings, developer_roots: roots }} patch={patch} commonProjects={['/fixture/Projects']} />
 }
 
 function report(): DependencyCacheReport {
@@ -50,27 +50,27 @@ async function click(label: string) {
 }
 it('is off by default and enabling preview does not start inspection', async () => {
   await act(async () => root.render(<Fixture />))
-  expect(host.textContent).not.toContain('Inspect dependency caches')
-  await click('Preview dependency caches')
+  expect(host.textContent).not.toContain('Inspect now')
+  await click('Inspect dependency caches')
   expect(saved).toHaveBeenCalledWith({ dependency_caches: { enabled: true, retention_days: 90, locations: [] } })
   expect(api.dependencyCachePreview).not.toHaveBeenCalled()
 })
 it('shows partial measurements and unknown usage without offering a destructive action', async () => {
   vi.mocked(api.dependencyCachePreview).mockResolvedValue(report())
   await act(async () => root.render(<Fixture enabled />))
-  await click('Inspect dependency caches')
-  expect(host.textContent).toContain('Partial inventory · at least')
+  await click('Inspect now')
+  expect(host.textContent).toContain('Partial inventory: at least 42 B')
   expect(host.textContent).toContain('org:lib @ 1.0')
   expect(host.textContent).toContain('Last use: unknown')
   expect(host.textContent).toContain('Insufficient evidence')
-  expect([...host.querySelectorAll('button')].some((b) => /delete|drawer|prune/i.test(b.textContent ?? ''))).toBe(false)
+  expect([...host.querySelectorAll('button')].some((b) => /delete|move|quarantine|prune/i.test(b.textContent ?? ''))).toBe(false)
 })
 it('persists retention and custom locations independently of build settings', async () => {
   await act(async () => root.render(<Fixture enabled />))
   const retention = host.querySelector('#dependency-retention') as HTMLSelectElement
   await act(async () => { retention.value = '180'; retention.dispatchEvent(new Event('change', { bubbles: true })) })
   expect(saved).toHaveBeenLastCalledWith({ dependency_caches: { enabled: true, retention_days: 180, locations: [] } })
-  await click('Add cache location')
+  await click('Add…')
   expect(saved).toHaveBeenLastCalledWith({ dependency_caches: { enabled: true, retention_days: 180, locations: [{ kind: 'maven', path: '/fixture/custom' }] } })
   await click('Remove cache /fixture/custom')
   expect(saved).toHaveBeenLastCalledWith({ dependency_caches: { enabled: true, retention_days: 180, locations: [] } })
@@ -78,21 +78,20 @@ it('persists retention and custom locations independently of build settings', as
 it('hides a report when its project boundary changes', async () => {
   vi.mocked(api.dependencyCachePreview).mockResolvedValue(report())
   await act(async () => root.render(<Fixture enabled />))
-  await click('Inspect dependency caches')
+  await click('Inspect now')
   expect(host.textContent).toContain('org:lib @ 1.0')
-  await click('Add dependency project folder')
-  expect(saved).toHaveBeenLastCalledWith({ developer_roots: ['/fixture/Projects', '/fixture/custom'] })
+  await act(async () => root.render(<Fixture enabled roots={['/fixture/custom']} />))
   expect(host.textContent).not.toContain('org:lib @ 1.0')
 })
 it('supports cancellation and surfaces errors while keeping inspection read-only', async () => {
   let finish!: (value: DependencyCacheReport) => void
   vi.mocked(api.dependencyCachePreview).mockReturnValue(new Promise((resolve) => { finish = resolve }))
   await act(async () => root.render(<Fixture enabled />))
-  await click('Inspect dependency caches')
-  await click('Stop cache inspection')
+  await click('Inspect now')
+  await click('Stop')
   expect(api.cancelDependencyCachePreview).toHaveBeenCalledOnce()
   await act(async () => finish(report()))
   vi.mocked(api.dependencyCachePreview).mockRejectedValue({ code: 'busy', message: 'Scuttle is moving files.' })
-  await click('Inspect dependency caches')
+  await click('Inspect now')
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Scuttle is moving files.')
 })

@@ -582,6 +582,7 @@ fn a_bulk_action_moves_only_what_scuttle_suggests() {
             ids: ids.clone(),
             retry: false,
             acknowledged: Vec::new(),
+            profile: None,
         },
     );
     assert!(refused.held.is_empty());

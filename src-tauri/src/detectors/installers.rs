@@ -96,7 +96,7 @@ impl Detector for InstallerDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Checking what you already installed"
+        "Checking installers against what is installed"
     }
 
     fn observe(&mut self, entry: &FileEntry, ctx: &ScanContext) {
@@ -206,7 +206,7 @@ fn remark(
     now_unix: i64,
 ) -> String {
     if copies >= 5 && index == 0 {
-        return format!("You downloaded this {copies} times.\n\nScuttle counted twice to be sure.");
+        return format!("There are {copies} copies of this. This is the newest.");
     }
     if copies >= 2 && index > 0 {
         return "There is a newer copy of this next to it.".to_string();
@@ -214,14 +214,14 @@ fn remark(
     if let Some(app) = installed_app {
         return match entry.age_days(now_unix) {
             Some(days) if days >= 30 => {
-                format!("{app} is already installed.\n\nThis arrived {days} days ago.")
+                format!("{app} is already installed.\n\nThe installer is {days} days old.")
             }
             _ => format!("{app} is already installed."),
         };
     }
     match entry.idle_days(now_unix) {
         Some(days) if days >= 180 => format!(
-            "{} of installer, untouched for {days} days.",
+            "An installer of {}, unchanged for {days} days.",
             human_bytes(entry.on_disk)
         ),
         _ => "Looks like an installer. Scuttle cannot tell what for.".to_string(),
@@ -292,9 +292,9 @@ mod tests {
         assert_eq!(candidates.len(), 5);
         let newest = candidates
             .iter()
-            .find(|c| c.remark.as_deref().is_some_and(|r| r.contains("5 times")))
+            .find(|c| c.remark.as_deref().is_some_and(|r| r.contains("5 copies")))
             .expect("Scuttle should count the copies");
-        assert!(newest.remark.as_ref().unwrap().contains("counted twice"));
+        assert!(newest.remark.as_ref().unwrap().contains("the newest"));
 
         let older: Vec<_> = candidates
             .iter()

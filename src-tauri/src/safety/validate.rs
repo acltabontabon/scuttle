@@ -451,7 +451,7 @@ fn check_unchanged(at_scan: &StateFingerprint, now: &StateFingerprint, path: &Pa
 
     if at_scan.is_dir != now.is_dir {
         return Err(ScuttleError::Stale(format!(
-            "{name} changed between the rummage and now. Look again."
+            "{name} changed since the scan. Review it again."
         )));
     }
     if at_scan.size != now.size {

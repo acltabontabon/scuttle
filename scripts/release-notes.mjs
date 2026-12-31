@@ -100,7 +100,7 @@ export function downloads(version) {
     '',
     'If macOS says **damaged**, check the checksum and download again; that is not the expected first-launch prompt.',
     '',
-    '**Windows** — run the `-setup.exe`. Microsoft Defender SmartScreen will say it stopped an unrecognised app: click **More info**, then **Run anyway**. Scuttle installs for your user account only, so there is no administrator prompt. The warning may appear again for a new version.',
+    '**Windows** — run the `-setup.exe`. Microsoft Defender SmartScreen will say it stopped an unrecognized app: click **More info**, then **Run anyway**. Scuttle installs for your user account only, so there is no administrator prompt. The warning may appear again for a new version.',
     '',
     'Keep Gatekeeper, SmartScreen and your antivirus enabled. These steps allow Scuttle to open without disabling those protections.',
     '',
@@ -130,11 +130,11 @@ export function limitations(version) {
     '',
     '| Find it | Understand it | Decide what stays |',
     '| --- | --- | --- |',
-    '| Rummage through old builds, caches, leftovers, installers and duplicates. | See why each one turned up and what it costs if it goes. | Review every move, keep what you want, and put things back from the Drawer. |',
+    '| Scan for old builds, caches, leftovers, installers and duplicates. | See why each one is listed and what it costs if it goes. | Review every move, keep what you want, and restore from quarantine. |',
     '',
-    '**Organization gives files a home in ordinary folders.** It does not free storage, and organized files never expire. Find Undo in Organization history; it checks each file and leaves changed files or conflicting original paths alone.',
+    '**Organize files sorts what you want to keep into ordinary folders.** It does not free storage, and organized files never expire. Undo is on the same page; it checks each file and leaves changed files or conflicting original paths alone.',
     '',
-    '**The Drawer keeps things on the drive they came from.** Moving something there does not free space. Only removing it for good does. What can be built or downloaded again may expire after your chosen retention period; other items stay until you remove them.',
+    '**Quarantine keeps things on the drive they came from.** Moving something there does not free space. Only removing it permanently does. What can be built or downloaded again may expire after your chosen retention period; other items stay until you remove them.',
     '',
     '<details>',
     '<summary><strong>Updates & platform details</strong></summary>',
@@ -148,14 +148,14 @@ export function limitations(version) {
     '  release with updates cannot; they need this download installed by hand once.',
     '- **Linux is not supported yet.** Scuttle compiles there, but it knows nothing',
     '  about where a Linux system keeps things, so there is no Linux download.',
-    '- Nothing goes to the Trash or the Recycle Bin. Emptying the drawer is permanent.',
-    '- Things on a drive Scuttle may not write to cannot be moved into the Drawer.',
+    '- Nothing goes to the Trash or the Recycle Bin. Removing something from quarantine is permanent.',
+    '- Things on a drive Scuttle may not write to cannot be moved to quarantine.',
     '',
     '</details>',
     '',
     '---',
     '',
-    `**[Explore Scuttle](https://acltabontabon.com/scuttle/) · [Read the guide](https://github.com/${REPO}/blob/v${version}/README.md) · [Full changelog](https://github.com/${REPO}/blob/v${version}/CHANGELOG.md) · [Report an issue](https://github.com/${REPO}/issues)**`,
+    `**[Website](https://scuttle.aclt.dev) · [Read the guide](https://github.com/${REPO}/blob/v${version}/README.md) · [Full changelog](https://github.com/${REPO}/blob/v${version}/CHANGELOG.md) · [Report an issue](https://github.com/${REPO}/issues)**`,
   ]).join('\n');
 }
 
@@ -165,9 +165,9 @@ export function releaseBody(version, section, { media = null, checksums = '' } =
     '',
     `<img src="https://raw.githubusercontent.com/${REPO}/v${version}/src-tauri/icons/128x128.png" width="80" alt="Scuttle">`,
     '',
-    '# Find what’s in the way.<br>Decide what goes.',
+    '# Build more. Leave less.',
     '',
-    '**Make room. Know why. Keep the final say.**',
+    '**Intelligent disk cleanup for developers.**',
     '',
     `Scuttle ${version} · macOS & Windows · Free & open source`,
     '',
@@ -200,11 +200,10 @@ function main() {
     process.exit(1);
   }
 
-  // The demo leads the release body when there is one, pinned to this tag's
-  // copy of docs/media so it cannot drift from what the release actually
-  // looks like. A release cut before the recording exists simply opens with
-  // the changelog rather than with a broken image.
-  const media = ['ui-findings.jpg', 'demo.gif', 'findings.png'].find((file) => existsSync(join(root, 'docs/media', file)));
+  // A screenshot leads the release body, pinned to this tag's copy of
+  // docs/media so it cannot drift from what the release looks like. Without
+  // one it opens with the changelog rather than with a broken image.
+  const media = ['developer-light.webp', 'overview-light.webp'].find((file) => existsSync(join(root, 'docs/media', file)));
   const checksums = checksumFile ? readFileSync(checksumFile, 'utf8') : '';
   process.stdout.write(releaseBody(version, section, { media, checksums }));
 }

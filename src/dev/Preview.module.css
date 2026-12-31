@@ -1,86 +1,50 @@
 .workbench {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
-  height: 100%;
-  background: #12100e;
+  grid-template-columns: 190px minmax(0, 1fr);
+  height: 100vh;
 }
-
+.focused {
+  grid-template-columns: minmax(0, 1fr);
+}
 .rail {
+  padding: 12px;
   overflow-y: auto;
-  padding: 14px 10px;
-  color: #cfc4b4;
-  font-family: var(--sans);
-  font-size: 12px;
-  border-right: 1px solid #2c261f;
+  border-right: 1px solid var(--line-strong);
+  background: var(--sunken);
+  font-size: var(--t-small);
 }
-
-.railTitle {
-  margin: 14px 8px 6px;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #6f6558;
+.rail h2 {
+  margin: 12px 0 4px;
+  color: var(--text-3);
 }
-
-.railItem {
+.rail button {
   display: block;
   width: 100%;
-  padding: 6px 8px;
-  text-align: left;
-  border-radius: 4px;
-  color: #cfc4b4;
+  padding: 3px 6px;
+  border-radius: var(--r-small);
 }
-
-.railItem:hover {
-  background: #221d18;
+.rail button:hover {
+  background: var(--hover);
 }
-
-.railItem[aria-current='true'] {
-  background: #2f2721;
-  color: #f0c274;
+.rail button[aria-pressed='true'] {
+  background: var(--accent-soft);
 }
-
-.railRow {
-  display: flex;
-  gap: 4px;
-  padding: 0 8px;
-}
-
-.railChip {
-  flex: 1;
-  padding: 5px 4px;
-  border-radius: 4px;
-  background: #221d18;
-  color: #cfc4b4;
-  font-size: 11px;
-}
-
-.railChip[aria-current='true'] {
-  background: #f0c274;
-  color: #221d18;
-}
-
-/* A window-shaped frame, so proportions are judged the way they will ship. */
 .window {
   position: relative;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  overflow: auto;
+  min-width: 0;
+  height: 100vh;
 }
-
-.window > * {
-  /* Matches the real window exactly, so the workbench measures what ships. */
-  width: 1180px;
-  height: 800px;
-  max-width: 100%;
-  border-radius: 10px;
+.tray {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 90;
+  width: 300px;
+  height: 372px;
   overflow: hidden;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
-  background: var(--paper);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sheet);
 }
-
-/* The real viewport, without the workbench rail, for responsive checks. */
-.focused { display: block; }
-.focused .window { height: 100%; padding: 0; display: block; }
-.focused .window > * { width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
+.tray > main {
+  height: 100%;
+}

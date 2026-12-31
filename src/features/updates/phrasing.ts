@@ -20,7 +20,7 @@ export const AUTO_CHECK_HINT =
 
 /** Said wherever installing is offered, because it is the one surprising part. */
 export const RESTART_NOTICE =
-  'Installing closes Scuttle and opens the new version. Your settings, Drawer and history stay where they are.'
+  'Installing closes Scuttle and opens the new version. Your settings, quarantine and history stay where they are.'
 
 /** Said while it is happening. */
 export const RESTARTING_NOTICE = 'Scuttle is closing, and will open again on its own.'

@@ -4,142 +4,186 @@ All notable changes to Scuttle are documented here, newest first.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 Scuttle uses [semantic versioning](https://semver.org/spec/v2.0.0.html). While the
-major version is 0, a minor bump may change behaviour.
+major version is 0, a minor bump may change behavior.
 
 ## [Unreleased]
 
-**Make room, and know why.**
+Nothing yet.
 
-Weeks of building, branching and trying things leave a lot on a disk, most of it
-in projects somebody still works on. Scuttle now understands what built what. It
-finds the parts nobody needs any more, says how it knows and what each one costs
-to make again, and cleans up what it recommends in one go. There is always a way
-back.
+## [0.3.0] - 2026-12-31
+
+Scuttle is now a disk cleanup tool made for developers first. It understands what
+built what, finds the parts nobody needs any more, says how it knows and what each
+one costs to make again, and keeps a way back. Around that is an application drawn
+anew, a command line, and a new mark.
 
 ### Highlights
 
+- **A page for your projects.** Developer lists every repository and worktree with
+  its last activity, what is installed, what was built and what could be freed.
+  Open one to see its parts; select across many for one cleanup.
 - **Old builds in busy projects.** Every build is judged by itself, not by the
   project around it. Last spring's release build, or what an earlier Rust version
   left in `target`, can go while today's work stays.
-- **Everything you build with.** Rust, Bevy and Tauri, Gradle, Maven and Android,
-  JavaScript and TypeScript frameworks, Python, .NET, CMake, Meson, Visual C++,
-  Swift and Xcode, Unity, Unreal and Godot. Each is recognised by what only it
-  leaves behind, never by a folder's name.
-- **What coding agents leave around.** Session folders, logs, recordings and the
-  builds inside quiet worktrees. Instructions, memories, conversations,
-  credentials and uncommitted work are never touched, and no worktree is ever
-  removed.
-- **One list instead of piles.** Findings are grouped by the project, game or app
-  they belong to and are **recommended**, up for **review** or **protected**.
-  Clean up everything recommended after one review.
-- **A Drawer on every drive.** Things are held on the drive they came from, so
-  putting away 50 GB takes a moment and no extra space. Scuttle says what is held
-  and, once you remove it for good, how much you really got back.
+- **What AI agents leave behind.** Builds inside quiet worktrees, logs, recordings
+  and session folders, by tool. Worktrees, branches, uncommitted work,
+  conversations, memories, prompts, skills, settings and sign-ins are never part of
+  it.
+- **Quarantine on every drive.** Things are held on the drive they came from, so
+  moving 50 GB takes a moment and no extra space. What is held and what was really
+  freed are two numbers.
+- **A command line.** `scuttle scan`, `projects`, `inspect`, `clean`, `restore` and
+  more, with JSON for everything that only reads. It has the same rules as the
+  application, and cleaning up always asks a person.
 
-**Try it:** Rummage → **Clean up what's recommended…** → review → confirm. Then
-open the Drawer when you are sure.
+**Try it:** Scan → **Review recommendations** → confirm. Then open Quarantine when
+you are sure.
+
+### New names
+
+| Before | Now |
+| --- | --- |
+| Rummage | Scan |
+| Piles | Categories |
+| The Drawer | Quarantine |
+| Put in the drawer | Move to quarantine |
+| Ghosts | Application leftovers |
+| Oddments | Unclassified files |
+| Developer debris | Developer artifacts |
+| Look again | Check again |
+| Give things a home | Organize files |
+
+Only the words changed. Settings, decisions, history and everything you put in the
+Drawer carry over, and what is held can be restored as before. The folder on other
+drives is still called `.scuttle-drawer` for that reason.
 
 ### Added
 
-- Projects are found by themselves in your home folder, in Documents and at the
-  top of other built-in drives, monorepos and nested projects included. Add
-  folders of your own, on any drive, in Settings.
-- **Add another folder** to look in besides Downloads, the Desktop and the other
-  usual places.
-- Verified recognition of build output for the ecosystems above, with what each
-  cleanup costs: another compile, a download, or nothing. See
-  [what Scuttle recognises](docs/detection.md).
+- Pages for Overview, Developer, Cleanup, Quarantine and History, with Storage and
+  Organize files beside them. Scuttle opens where you left it, at the same size.
+- Overview shows your drives, what could be freed by category, and recent cleanups.
+- **Profiles** for the Cleanup page: Recommended, Developer, Deep review, and Custom
+  with your own categories, projects and drives. A profile chooses what is listed.
+  It never changes what may be moved.
+- A scan shows where it is, what it has seen and found, and how long it has taken.
+  You can keep using the rest of the application, and stop it without losing what it
+  found.
+- **History by cleanup.** Each one lists its projects, what moved, what was passed
+  over and why, and can be restored as a whole. Older history is kept.
+- Keyboard shortcuts for everything common, listed in Settings, and a menu on every
+  row with a right click.
+- Clearing scan results or history, in **Settings → Privacy**.
+- `scuttle scan`, `scan --developer`, `scan --path`, `projects`, `inspect`,
+  `clean --dry-run`, `clean --recommended`, `quarantine list`, `restore`, `history`,
+  `--version` and `--help`. The options from before still work. Windows gets a
+  `scuttle-cli.exe` beside the application. See the
+  [command line reference](docs/cli.md).
+- Projects are found by themselves in your home folder, in Documents and at the top
+  of other built-in drives, monorepos and nested projects included. Add folders of
+  your own, on any drive, in Settings.
+- **Add another folder** to scan besides Downloads, the Desktop and the other usual
+  places.
+- Verified recognition of build output of Rust, Bevy, Tauri, Gradle, Maven, Android,
+  JavaScript and TypeScript frameworks, Python, .NET, CMake, Meson, Visual C++,
+  Swift, Xcode, Unity, Unreal and Godot, with what each cleanup costs. See
+  [what Scuttle finds](docs/detection.md).
 - Output from another Rust version is told apart inside a `target` folder made by
   Cargo 1.100 or later. The older layout is offered as a whole, because its files
   cannot be separated safely.
-- Shared `target` folders, wherever Cargo's configuration puts them, count for
-  all the projects that build into them.
-- Package caches of npm, Yarn, pip, NuGet, Cargo, Gradle, Go, CocoaPods,
-  Playwright and Puppeteer. Stores that must not be changed from outside (pnpm,
-  uv, Maven's local repository, NuGet's packages) are pointed out together with
-  the tool's own command for them.
+- Shared `target` folders, wherever Cargo's configuration puts them, count for all
+  the projects that build into them.
+- Package caches of npm, Yarn, pip, NuGet, Cargo, Gradle, Go, CocoaPods, Playwright
+  and Puppeteer. Stores that must not be changed from outside (pnpm, uv, Maven's
+  local repository, NuGet's packages) are measured, with the tool's own command for
+  them.
 - GOG and Ubisoft beside Steam and Epic, shader caches filed under their game,
   interrupted downloads, and old launcher logs. If a library is on a drive that
   isn't connected or its records make no sense, Scuttle says it doesn't know.
 - Archives you already unpacked, confirmed by comparing checksums.
 - Temporary files, logs, crash reports and updates that were never installed.
-- **Keep** a single finding or **ignore a project**. Scuttle asks again only when
+- **Keep** a single finding or **exclude a project**. Scuttle asks again only when
   there is a new reason. Everything you decided is listed under **Kept and
-  ignored**, and can be taken back there.
-- Sorting by space, certainty, last use, name, kind and drive, and a notice above
-  the findings when a look was not complete.
-- **Undo** right after a cleanup, and a preview before anything is removed for
-  good. What goes back is on the list of findings again.
-- **History** in the Drawer: what went in, came back, was removed or expired.
+  excluded**, and can be taken back there.
+- A notice above the results when a scan was not complete, with what is missing.
+- **Undo** right after a cleanup, and a preview before anything is removed
+  permanently.
 
 ### Changed
 
-- **Projects are part of every rummage.** This used to be opt-in. Scuttle reads
-  the small files that say what a project is, never your source code, and runs
-  nothing. Switch it off with *Look in my projects*.
+- A new mark, application icon and menu bar icon, and new colors in light and dark.
+- The sidebar animal and the *Quiet Scuttle* setting are gone. **Reduce motion** in
+  Settings is there for those who do not want movement; your system's setting is
+  followed as before.
+- **Projects are part of every scan.** This used to be opt-in. Scuttle reads the
+  small files that say what a project is, never your source code, and runs nothing.
+  Switch it off with **Scan projects**.
+- Findings are **recommended**, up for **review** or **protected**. What is only
+  large or old is listed for review and no longer counted in what could be freed.
 - Background checks look at projects as well, on one thread.
-- Sizes are what files take up on the disk. Hard links are counted once, and so
-  are cloned files on macOS. Files that are only in the cloud are never
-  downloaded to look at them.
+- Sizes are what files take up on the disk. Hard links are counted once, and so are
+  cloned files on macOS. Files that are only in the cloud are never downloaded to
+  look at them.
 - Everything is checked once more right before it moves: what it is, whether
-  anything in it changed, whether its app is installed after all, whether a
-  program is using it. What changed is left alone, with the reason, and **Look
-  again** brings it up to date without another rummage.
-- Whether something is in use is asked per project. Compilers busy elsewhere,
-  open editors, coding agents and their MCP servers do not hold a cleanup up; a
-  build, a development server or a debugger in the project does.
-- `scuttle --dry-run` and the dry run in Settings show what a rummage would show,
-  with the same settings. `--developer-debris` looks in projects even if that is
-  switched off.
-- Scans use all of a folder's measurements for every question about it. Two
-  million files take about ten seconds on a recent Mac, in under 30 MB.
-- Settings, history and what is in the Drawer carry over.
-- Building Scuttle needs Rust 1.97 and Node 22.22.2, 24.15 or 26. The systems it
-  runs on are the same as before.
-- React 19.3, Vite 8, Vitest 5, TypeScript 6, ESLint 10 and current versions of
-  Tauri and the Rust libraries.
+  anything in it changed, whether its app is installed after all, whether a program
+  is using it. What changed is left alone, with the reason, and **Check again**
+  brings it up to date without another scan.
+- Whether something is in use is asked per project. Compilers busy elsewhere, open
+  editors, coding agents and their MCP servers do not hold a cleanup up; a build, a
+  development server or a debugger in the project does.
+- `scuttle --dry-run` and the dry run in Settings show what a scan would show, with
+  the same settings.
+- Scans use all of a folder's measurements for every question about it. Two million
+  files take about ten seconds on a recent Mac, in under 30 MB.
+- The website is <https://scuttle.aclt.dev>.
+- Building Scuttle needs Rust 1.97 and Node 22.22.2, 24.15 or 26. The systems it runs
+  on are the same as before.
+- React 19.3, Vite 8, Vitest 5, TypeScript 6, ESLint 10 and current versions of Tauri
+  and the Rust libraries.
 
 ### Fixed
 
 - Whole folders on another drive can be moved. They no longer have to fit on the
   system drive.
-- One folder that cannot be looked at no longer stops the whole rummage. A
-  Downloads folder that is a link to another drive did that, and so did Steam in
-  its usual place on Windows. Links to moved folders are followed, and whatever
-  is left out is named above the findings.
+- One folder that cannot be read no longer stops the whole scan. A Downloads folder
+  that is a link to another drive did that, and so did Steam in its usual place on
+  Windows. Links to moved folders are followed, and whatever is left out is named
+  above the results.
 - Leftovers in game libraries inside `Program Files` are found. A game installed
   through a link to another drive is not taken for a leftover.
-- A folder that another drive is mounted in stays where it is. Moving it took
-  the drive along.
+- A folder that another drive is mounted in stays where it is. Moving it took the
+  drive along.
 - A copy of Scuttle started from Downloads protected everything beside it.
-- A damaged database no longer keeps Scuttle from starting. It is set aside, and
-  what the Drawers on built-in drives hold is listed again.
+- A damaged database no longer keeps Scuttle from starting. It is set aside, and what
+  is in quarantine on built-in drives is listed again.
 - An interrupted permanent removal is finished or reported, and never shown as
-  something that can still be put back whole.
-- Two findings about the same folder no longer count the same space twice, and
-  after a cleanup what surrounds the things that went shows its new size.
-- The dry run sorted findings by a different rule than the findings screen, and
-  left out that a look was not complete.
+  something that can still be restored whole.
+- Two findings about the same folder no longer count the same space twice, and after
+  a cleanup what surrounds the things that went shows its new size.
+- The dry run sorted findings by a different rule than the application, and left out
+  that a scan was not complete.
 - On macOS 10.15 the page behind a dialog was not dimmed.
-- Organizing said that some locations could not be checked when Desktop,
-  Downloads or Documents simply does not exist.
+- Organizing said that some locations could not be checked when Desktop, Downloads or
+  Documents simply does not exist.
 
 ### Security
 
-- Updated every dependency with a known advisory. `npm audit` and `cargo audit`
-  now run every week and with each change to a lockfile.
+- Two copies of Scuttle, such as the application and a command, can no longer move
+  files at the same time.
+- Updated every dependency with a known advisory. `npm audit` and `cargo audit` now
+  run every week and with each change to a lockfile.
 - What is protected stays protected when it is reached by another name: through a
   link, or as `/Volumes/Macintosh HD/…`. Backups of phones, Time Machine and File
-  History are recognised on every drive.
+  History are recognized on every drive.
 
 ### Known limitations
 
 - Tried by hand on macOS only. Windows builds and tests run in CI.
-- EA, Battle.net and Xbox libraries are not read, so Scuttle says nothing about
-  their games. Only `.zip` archives are compared with what was unpacked.
-- The dependency cache preview still removes nothing.
-- After a damaged database, a Drawer on a drive that can be unplugged is not
-  listed again by itself. Its files are in `.scuttle-drawer`, with notes.
+- The interface is in English.
+- EA, Battle.net and Xbox libraries are not read, so Scuttle says nothing about their
+  games. Only `.zip` archives are compared with what was unpacked.
+- The dependency cache inspection removes nothing.
+- After a damaged database, quarantine on a drive that can be unplugged is not listed
+  again by itself. Its files are in `.scuttle-drawer`, with notes.
 
 ## [0.2.0] - 2026-10-10
 
@@ -462,7 +506,8 @@ be undone.
   because it also holds logins, cookies and history. Firefox, which keeps its
   cache somewhere else, is covered.
 
-[Unreleased]: https://github.com/acltabontabon/scuttle/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/acltabontabon/scuttle/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/acltabontabon/scuttle/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/acltabontabon/scuttle/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/acltabontabon/scuttle/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/acltabontabon/scuttle/compare/v0.1.0-alpha.2...v0.1.0

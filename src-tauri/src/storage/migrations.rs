@@ -226,6 +226,35 @@ pub const MIGRATIONS: &[&str] = &[
         created_unix  INTEGER NOT NULL
     );
     "#,
+    // 8 — what each project looked like, and which things were done together.
+    r#"
+    CREATE TABLE projects (
+        scan_id  TEXT NOT NULL REFERENCES scan_runs(id) ON DELETE CASCADE,
+        id       TEXT NOT NULL,
+        path     TEXT NOT NULL,
+        payload  TEXT NOT NULL,
+        PRIMARY KEY (scan_id, id)
+    );
+
+    -- One thing somebody asked for: a cleanup, a restore, a removal. What it
+    -- did is in cleanup_history, where entries from before this have no
+    -- session and are put together by when they happened.
+    CREATE TABLE cleanup_sessions (
+        id             TEXT PRIMARY KEY,
+        source         TEXT NOT NULL,
+        profile        TEXT,
+        started_unix   INTEGER NOT NULL,
+        finished_unix  INTEGER NOT NULL,
+        action         TEXT NOT NULL,
+        skipped        INTEGER NOT NULL DEFAULT 0,
+        failed         INTEGER NOT NULL DEFAULT 0,
+        problems       TEXT NOT NULL DEFAULT '[]'
+    );
+    ALTER TABLE cleanup_history ADD COLUMN session_id TEXT;
+    ALTER TABLE cleanup_history ADD COLUMN item_id TEXT;
+    ALTER TABLE cleanup_history ADD COLUMN project TEXT;
+    CREATE INDEX cleanup_history_session ON cleanup_history(session_id);
+    "#,
 ];
 
 /// Bring a connection up to the current schema.
@@ -308,6 +337,56 @@ mod tests {
         assert!(!cache_keep);
     }
 
+    /// Somebody who has used 0.2 for a while installs this. Everything they
+    /// decided and everything they can still get back has to come along.
+    #[test]
+    fn a_used_installation_keeps_everything_it_had() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..7] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch("PRAGMA user_version = 7").unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO scan_runs (id, started_unix, finished_unix, roots)
+                 VALUES ('s', 1, 2, '["/w"]');
+             INSERT INTO quarantine_items (id, original_path, stored_path, display_name,
+                category, size, quarantined_unix, expires_unix, status, keep, evidence)
+               VALUES ('q', '/w/app/target', '/d/q/target', 'target', 'developer_debris',
+                  123, 1, 2, 'held', 1, '[]');
+             INSERT INTO cleanup_history (id, action, display_name, category, size, at_unix, outcome)
+               VALUES ('h1', 'quarantine', 'target', 'developer_debris', 123, 100, 'held'),
+                      ('h2', 'quarantine', 'old.dmg', 'installers', 7, 130, 'held'),
+                      ('h3', 'remove', 'old.dmg', 'installers', 7, 9000, 'removed permanently');
+             INSERT INTO ignored_paths (path, created_unix) VALUES ('/w/mine', 1);
+             INSERT INTO settings (key, value) VALUES ('settings',
+               '{"appearance":"dark","developer_roots":["/w"],"quarantine_retention_days":30,
+                 "personality":"quiet","background_mode":true}');"#,
+        )
+        .unwrap();
+
+        let store = crate::storage::Store::from_connection(conn).unwrap();
+        let settings = store.settings().unwrap();
+        assert_eq!(settings.appearance, "dark");
+        assert_eq!(settings.developer_roots, [std::path::PathBuf::from("/w")]);
+        assert_eq!(settings.quarantine_retention_days, 30);
+        assert!(settings.background_mode);
+        // What did not exist then is as if nobody had touched it.
+        assert_eq!(settings.custom_profile, Default::default());
+
+        assert_eq!(store.latest_scan().unwrap().unwrap().id, "s");
+        assert_eq!(store.projects_of_scan("s").unwrap(), []);
+        assert_eq!(store.held_quarantine().unwrap()[0].id, "q");
+        assert_eq!(store.released_bytes().unwrap(), 7);
+        assert!(store
+            .ignore_set()
+            .unwrap()
+            .paths
+            .contains(&std::path::PathBuf::from("/w/mine")));
+        let sessions = store.sessions(10).unwrap();
+        let sums: Vec<(u64, u64)> = sessions.iter().map(|s| (s.items, s.bytes)).collect();
+        assert_eq!(sums, [(1, 7), (2, 130)]);
+    }
+
     #[test]
     fn every_expected_table_exists() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -327,6 +406,8 @@ mod tests {
             "background_seen",
             "kept_findings",
             "drawers",
+            "projects",
+            "cleanup_sessions",
         ] {
             let count: u32 = conn
                 .query_row(

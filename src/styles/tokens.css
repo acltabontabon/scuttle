@@ -1,196 +1,195 @@
 /*
  * Scuttle's design tokens.
  *
- * Small on purpose. Everything in the interface is built from what is here,
- * and if something needs a value that is not here, the right move is usually
- * to reconsider the something.
+ * Graphite and off-white, one accent, and two colours that only ever mean
+ * something: amber for "look at this first", red for "this cannot be undone".
+ * Neither is used for decoration, so that when one appears it is read.
+ *
+ * Every colour is written out rather than mixed, because the WebKit of macOS
+ * 10.15 has no color-mix(). The dark values appear twice for the same reason
+ * they always do: once for a person who chose dark, once for a system that is.
  */
 
 :root {
-  /* ---- surfaces ---------------------------------------------------------
-   * Warm paper, not white. The floor Scuttle empties its pockets onto.
-   */
-  --paper: #f5f2eb;
-  --paper-deep: #eae5da;
-  --paper-raised: #fcfaf5;
-  --hollow: #e2d7c4;
-  /* What lies behind a dialog: --hollow, half there. Written out rather than
-     mixed, because the WebKit of macOS 10.15 has no color-mix(). */
-  --scrim: rgba(226, 215, 196, .57);
-  /* Hairline separators. Distinct from --hollow because a recessed fill and a
-     border want to move in opposite directions from the surface: in dark mode
-     --hollow is darker than the paper, which made every rule in the interface
-     invisible at 1.09:1. */
-  --rule: #d2cabc;
+  color-scheme: light;
 
-  /* ---- ink ------------------------------------------------------------- */
-  --ink: #2b2520;
-  --ink-soft: #6b6055;
-  --ink-faint: #75695c;
-  --ink-ghost: #b3a595;
+  /* ---- surfaces: what lies on what ------------------------------------- */
+  --canvas: #f7f6f3;
+  --sidebar: #efeeea;
+  --surface: #ffffff;
+  --sunken: #f0efeb;
+  --hover: rgba(25, 30, 28, .045);
+  --pressed: rgba(25, 30, 28, .085);
+  --scrim: rgba(25, 30, 28, .32);
 
-  /* ---- accents ----------------------------------------------------------
-   * Honey for attention, moss for things that are fine, clay for things that
-   * are not. Three colours, each with one job.
+  /* ---- lines ------------------------------------------------------------
+   * `line` separates, `line-strong` encloses, `control` is the edge of
+   * something you can operate and has to be found by eye alone.
    */
-  --honey: #d99a2b;
-  --honey-soft: #f2dcae;
-  --moss: #5d7d63;
-  --moss-soft: #d9e3d5;
-  --clay: #b0543a;
-  --clay-soft: #f0d9d0;
+  --line: #e2e0da;
+  --line-strong: #cfccc4;
+  --control: #878e8a;
 
-  /* ---- accents as text ---------------------------------------------------
-   * The accents above are tuned for fills, dots, bars and borders, which only
-   * need to be distinguishable. Used as small text on paper they fail AA
-   * badly — honey manages 2.08:1. These darker siblings are what type is set
-   * in; nothing else should use them.
-   */
-  --honey-ink: #8c6319;
-  --moss-ink: #54715a;
-  --clay-ink: #aa5138;
+  /* ---- text ------------------------------------------------------------- */
+  --text: #191e1c;
+  --text-2: #525a56;
+  --text-3: #666e6a;
+  --text-off: #a5aaa7;
+
+  /* ---- the accent ------------------------------------------------------- */
+  --accent: #0b7a5b;
+  --accent-hover: #096a4f;
+  --accent-text: #0a6a4f;
+  --accent-soft: #e1f0ea;
+  --on-accent: #ffffff;
 
   /* ---- meaning ---------------------------------------------------------- */
-  --confidence-high: var(--ink);
-  --confidence-medium: var(--ink-soft);
-  --confidence-low: var(--ink-faint);
-  --risk-low: var(--moss);
-  --risk-moderate: var(--honey);
-  --risk-high: var(--clay);
+  --warn: #b67a1c;
+  --warn-text: #855408;
+  --warn-soft: #f8efdc;
+  --danger: #bd3b34;
+  --danger-hover: #a5312b;
+  --danger-text: #ad342e;
+  --danger-soft: #f9e8e6;
+  --on-danger: #ffffff;
 
-  /* ---- spacing: a 4px base, named for how it reads ---------------------- */
-  --hair: 1px;
-  --tight: 4px;
-  --snug: 8px;
-  --close: 12px;
-  --step: 20px;
-  --gap: 32px;
-  --room: 52px;
-  --air: 84px;
-  --sky: 136px;
+  /* ---- the storage bar --------------------------------------------------- */
+  --bar-used: #c4c7c2;
+  --bar-review: #7fb9a8;
+  --bar-recommended: #0b7a5b;
+  --bar-free: #e9e7e1;
 
-  /* ---- type -------------------------------------------------------------
-   * A warm old-style serif for anything that carries voice, a plain system
-   * sans for anything that carries data. No webfonts: nothing to download,
-   * nothing to block, and the app looks native on both platforms.
+  /* ---- depth: only things that float have any ---------------------------- */
+  --shadow-control: 0 1px 1px rgba(25, 30, 28, .05);
+  --shadow-float: 0 0 0 1px rgba(25, 30, 28, .07), 0 8px 24px rgba(25, 30, 28, .12);
+  --shadow-sheet: 0 0 0 1px rgba(25, 30, 28, .07), 0 20px 56px rgba(25, 30, 28, .2);
+
+  /* ---- space: a 4px base ------------------------------------------------- */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s10: 40px;
+
+  /* ---- type --------------------------------------------------------------
+   * The system's own face, so nothing is downloaded and the window looks like
+   * it belongs. Figures are tabular wherever they stand in a column.
    */
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
-  --type-whisper: 11px;
-  --type-small: 12.5px;
-  --type-body: 14px;
-  --type-read: 16px;
-  --type-say: 21px;
-  --type-loud: 30px;
-  --type-shout: 46px;
-  --type-roar: 68px;
+  --t-micro: 11px;
+  --t-small: 12px;
+  --t-body: 13px;
+  --t-lead: 14px;
+  --t-title: 17px;
+  --t-display: 30px;
 
-  --leading-tight: 1.15;
-  --leading-normal: 1.5;
-  --leading-loose: 1.7;
+  /* ---- shape ------------------------------------------------------------- */
+  --r-small: 4px;
+  --r: 6px;
+  --r-large: 10px;
 
-  /* ---- shape ------------------------------------------------------------
-   * Radii are small. Scuttle is not made of pills.
-   */
-  --round-tight: 3px;
-  --round: 8px;
-  --round-soft: 12px;
-  --round-drawer: 16px;
+  /* ---- motion ------------------------------------------------------------- */
+  --fast: 110ms;
+  --base: 180ms;
+  --ease: cubic-bezier(.2, .7, .3, 1);
 
-  /* ---- depth ------------------------------------------------------------
-   * Objects sitting on a surface, lit warmly from above.
-   */
-  /* The shadow an object casts on the paper. Not derived from --ink: in dark
-     mode --ink is the light colour, and the shadow would become a glow. */
-  --ground: rgba(64, 48, 32, 0.28);
-
-  --lift-resting: 0 1px 2px rgba(64, 48, 32, 0.08);
-  --lift-hover: 0 4px 14px rgba(64, 48, 32, 0.13);
-  --lift-held: 0 12px 34px rgba(58, 42, 28, 0.20);
-  --lift-sheet: -18px 0 48px rgba(52, 38, 24, 0.16);
-
-  /* ---- motion -----------------------------------------------------------
-   * Two curves. `--settle` has a little overshoot, for things coming to rest.
-   */
-  --quick: 130ms;
-  --normal: 240ms;
-  --slow: 420ms;
-  --ease: cubic-bezier(0.32, 0.72, 0.28, 1);
-  --settle: cubic-bezier(0.22, 1.2, 0.36, 1);
+  --sidebar-width: 208px;
+  --titlebar: 44px;
 }
 
-/*
- * Dark mode is a different room, not an inverted one: the paper becomes worn
- * leather, the ink becomes lamplight. The accents keep their jobs and their
- * warmth. No pure black, no neon.
- */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --paper: #1d1916;
-  --paper-deep: #171310;
-  --paper-raised: #262019;
-  --hollow: #120f0d;
-  --scrim: rgba(18, 15, 13, .57);
-  --rule: #423930;
+  --canvas: #131716;
+  --sidebar: #0f1211;
+  --surface: #1a1f1d;
+  --sunken: #0e1110;
+  --hover: rgba(236, 240, 238, .05);
+  --pressed: rgba(236, 240, 238, .09);
+  --scrim: rgba(4, 6, 5, .6);
 
-  --ink: #ece2d3;
-  --ink-soft: #b0a290;
-  --ink-faint: #8d806f;
-  --ink-ghost: #5f5548;
+  --line: #272e2b;
+  --line-strong: #39423f;
+  --control: #74807b;
 
-  --honey: #e5ae4d;
-  --honey-soft: #4a3a1c;
-  --moss: #8cab8a;
-  --moss-soft: #2b3628;
-  --clay: #d98263;
-  --clay-soft: #402219;
+  --text: #eceeec;
+  --text-2: #a7b0ac;
+  --text-3: #8a9490;
+  --text-off: #56605c;
 
-  /* Against the dark ground these already clear AA, so type uses them as-is. */
-  --honey-ink: #e5ae4d;
-  --moss-ink: #8cab8a;
-  --clay-ink: #d98263;
+  --accent: #3ecf9b;
+  --accent-hover: #5bd9ac;
+  --accent-text: #52d3a5;
+  --accent-soft: #15302a;
+  --on-accent: #05231a;
 
-  --ground: rgba(0, 0, 0, 0.55);
-  --lift-resting: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --lift-hover: 0 4px 16px rgba(0, 0, 0, 0.5);
-  --lift-held: 0 14px 38px rgba(0, 0, 0, 0.6);
-  --lift-sheet: -18px 0 48px rgba(0, 0, 0, 0.5);
+  --warn: #dba447;
+  --warn-text: #e0ae58;
+  --warn-soft: #30260f;
+  --danger: #ef7a71;
+  --danger-hover: #f3938b;
+  --danger-text: #f28b83;
+  --danger-soft: #391d1b;
+  --on-danger: #2b0a08;
+
+  --bar-used: #46504c;
+  --bar-review: #2b7f66;
+  --bar-recommended: #3ecf9b;
+  --bar-free: #212826;
+
+  --shadow-control: 0 1px 1px rgba(0, 0, 0, .3);
+  --shadow-float: 0 0 0 1px rgba(236, 240, 238, .1), 0 10px 28px rgba(0, 0, 0, .5);
+  --shadow-sheet: 0 0 0 1px rgba(236, 240, 238, .1), 0 24px 64px rgba(0, 0, 0, .6);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --paper: #1d1916;
-    --paper-deep: #171310;
-    --paper-raised: #262019;
-    --hollow: #120f0d;
-    --scrim: rgba(18, 15, 13, .57);
-    --rule: #423930;
+    --canvas: #131716;
+    --sidebar: #0f1211;
+    --surface: #1a1f1d;
+    --sunken: #0e1110;
+    --hover: rgba(236, 240, 238, .05);
+    --pressed: rgba(236, 240, 238, .09);
+    --scrim: rgba(4, 6, 5, .6);
 
-    --ink: #ece2d3;
-    --ink-soft: #b0a290;
-    --ink-faint: #8d806f;
-    --ink-ghost: #5f5548;
+    --line: #272e2b;
+    --line-strong: #39423f;
+    --control: #74807b;
 
-    --honey: #e5ae4d;
-    --honey-soft: #4a3a1c;
-    --moss: #8cab8a;
-    --moss-soft: #2b3628;
-    --clay: #d98263;
-    --clay-soft: #402219;
+    --text: #eceeec;
+    --text-2: #a7b0ac;
+    --text-3: #8a9490;
+    --text-off: #56605c;
 
-    --honey-ink: #e5ae4d;
-    --moss-ink: #8cab8a;
-    --clay-ink: #d98263;
+    --accent: #3ecf9b;
+    --accent-hover: #5bd9ac;
+    --accent-text: #52d3a5;
+    --accent-soft: #15302a;
+    --on-accent: #05231a;
 
-    --ground: rgba(0, 0, 0, 0.55);
-    --lift-resting: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --lift-hover: 0 4px 16px rgba(0, 0, 0, 0.5);
-    --lift-held: 0 14px 38px rgba(0, 0, 0, 0.6);
-    --lift-sheet: -18px 0 48px rgba(0, 0, 0, 0.5);
+    --warn: #dba447;
+    --warn-text: #e0ae58;
+    --warn-soft: #30260f;
+    --danger: #ef7a71;
+    --danger-hover: #f3938b;
+    --danger-text: #f28b83;
+    --danger-soft: #391d1b;
+    --on-danger: #2b0a08;
+
+    --bar-used: #46504c;
+    --bar-review: #2b7f66;
+    --bar-recommended: #3ecf9b;
+    --bar-free: #212826;
+
+    --shadow-control: 0 1px 1px rgba(0, 0, 0, .3);
+    --shadow-float: 0 0 0 1px rgba(236, 240, 238, .1), 0 10px 28px rgba(0, 0, 0, .5);
+    --shadow-sheet: 0 0 0 1px rgba(236, 240, 238, .1), 0 24px 64px rgba(0, 0, 0, .6);
   }
 }

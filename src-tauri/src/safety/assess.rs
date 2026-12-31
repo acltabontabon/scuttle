@@ -129,7 +129,7 @@ impl CautionKind {
             CautionKind::HoldsKept => "Some of this holds something you chose to keep.",
             CautionKind::BreaksApplication => {
                 "This is part of an application. Moving it will probably stop that application \
-                 working until you put it back."
+                 working until you restore it."
             }
             CautionKind::Uncertain => "Scuttle is not sure what some of this is.",
         }
@@ -377,7 +377,7 @@ fn doubts(facts: Option<&Facts>, now_unix: i64) -> Vec<Caution> {
     };
     let Some(facts) = facts.filter(|f| f.version == crate::workshop::VERSION) else {
         return vec![uncertain(
-            "An earlier version of Scuttle found this. Rummage again before moving it.",
+            "An earlier version of Scuttle found this. Scan again before moving it.",
         )];
     };
     let mut doubts = Vec::new();

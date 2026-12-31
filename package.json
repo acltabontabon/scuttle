@@ -1,9 +1,9 @@
 {
   "name": "scuttle",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
-  "description": "Your computer leaves stuff everywhere. Scuttle finds it.",
+  "description": "Intelligent disk cleanup for developers.",
   "license": "Apache-2.0",
   "scripts": {
     "dev": "vite",
@@ -18,7 +18,9 @@
     "app:build": "tauri build",
     "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "rust:fmt": "cargo fmt --manifest-path src-tauri/Cargo.toml",
-    "rust:clippy": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "rust:clippy": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features console -- -D warnings",
+    "brand": "node scripts/brand.mjs",
+    "screenshots": "node scripts/screenshots.mjs",
     "version:set": "node scripts/version.mjs set",
     "version:check": "node scripts/version.mjs check",
     "audit:deps": "npm audit && npm --prefix www audit && cargo audit --file src-tauri/Cargo.lock",

@@ -1,12 +1,12 @@
-# What Scuttle recognises
+# What Scuttle finds
 
-[Using Scuttle](using-scuttle.md) · [Safety model](safety.md) · [Writing a detector](writing-a-detector.md)
+[Using Scuttle](using-scuttle.md) · [Command line](cli.md) · [Safety model](safety.md) · [Writing a detector](writing-a-detector.md)
 
 This is the list of what Scuttle can tell apart, what convinces it, and what it
 leaves alone. It never runs a build tool, a script or Git to find out, and
 never asks anything on the network.
 
-## How something is recognised
+## How something is recognized
 
 A folder's name, its size and its age are not evidence. A folder called `build`
 can be a season of photographs, and a dependency compiled in March can be in
@@ -29,11 +29,11 @@ may not open means the piece is not recommended, or not shown at all.
 ### Three answers
 
 - **Recommended.** Strong evidence that it is disposable or made again when it
-  is needed, idle, complete, and nobody's work. Only these are part of *Select
-  recommended*.
+  is needed, idle, complete, and nobody's work. Only these are part of **Review
+  recommendations** and **Select everything recommended**.
 - **Review.** Possibly unnecessary, and something only you can weigh: a cache
   you are still using, a slow import, a file that may be yours. The trade-off is
-  written on it. These are never ticked for you.
+  written on it. These are never selected for you.
 - **Protected.** Shown so you know it is there. Scuttle will not move it.
 
 ### Three kinds of cleanup
@@ -45,7 +45,7 @@ may not open means the piece is not recommended, or not shown at all.
 
 ## Where it looks
 
-*Look in my projects* is on by default. Without folders of your own choosing it
+**Scan projects** is on by default. Without folders of your own choosing it
 looks in the usual ones (`Code`, `Projects`, `Developer`, `Workspace`, `repos`,
 `GitHub`, `source/repos` and their relatives) and in any other folder that turns
 out to hold projects: in your home folder, in Documents, and at the top of every
@@ -62,7 +62,7 @@ caches together is a link not followed, and then the scan says so.
 
 Folders you did not name but where tools are known to keep things (package
 caches, launchers, logs, the system's temporary folder) are looked at in a
-rummage of everything, not when you ask about one folder.
+scan of everything, not when you ask about one folder.
 
 ## Old builds in projects you work on every day
 
@@ -122,7 +122,7 @@ Since Cargo 1.100 every compiled unit has a folder of its own, with its
 fingerprint beside its output, so units from a compiler you no longer use can be
 named exactly. In the older layout the same files are spread over three folders,
 and those are only offered together. The layout is not a promise Cargo makes;
-anything Scuttle does not recognise in it is left alone.
+anything Scuttle does not recognize in it is left alone.
 
 ## Coding agents
 
@@ -181,8 +181,8 @@ Three.js and Tauri games are covered by their build tools above.
 | **pnpm, uv, Maven, NuGet's package folder** | **Measured and shown only**, with the command that cleans them properly |
 
 Projects are linked to the files in the last group, or it can hold packages
-published nowhere else. *Settings → Dependency caches* lists what is in a Maven,
-Gradle, npm, pnpm or Yarn store, entry by entry, and changes nothing.
+published nowhere else. **Settings → Developer → Dependency caches** lists what is in a
+Maven, Gradle, npm, pnpm or Yarn store, entry by entry, and changes nothing.
 
 "No project Scuttle looked at uses this" is never a reason. There may be one it
 did not look at.
@@ -213,15 +213,15 @@ Games you put there yourself are not touched, and Workshop content never is.
 
 | | |
 | --- | --- |
-| **App leftovers** | Support folders of applications that are not installed, once nothing has written to them for 45 days |
-| **App caches** | Caches with a rule that says who owns them and what losing them means |
+| **Application leftovers** | Support folders of applications that are not installed, once nothing has written to them for 45 days |
+| **Application caches** | Caches with a rule that says who owns them and what losing them means |
 | **Temporary files** | Leftovers of interrupted installs and builds after 3 days, other old temporary files after 7 for review, application logs and crash reports after 30, update downloads nothing picked up |
 | **Installers and archives** | Installers of what is installed or superseded. Zip archives of 5 MB and more whose every file is also unpacked beside them, compared by checksum; always for you to decide |
 | **Duplicates** | Files of 1 MB and more that are identical, byte for byte; one is always kept |
-| **Other findings** | Screenshots nobody looked at, large files, things without an owner. For you to decide |
+| **Screenshots, large and unclassified files** | Screenshots nobody looked at, large files, things without an owner. For you to decide |
 
 Scuttle does not clean the registry, remove parts of the system, touch drivers or
-"optimise" anything.
+"optimize" anything.
 
 ## Told apart, but not cleaned
 

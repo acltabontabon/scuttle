@@ -1,15 +1,15 @@
-# Give things a home
+# Organizing files
 
-New in Scuttle 0.2.0. It gathers loose screenshots and installers
+Organize files gathers loose screenshots and installers
 into ordinary folders you choose, independently of cleanup eligibility. It does
-not free storage or put files into the Drawer.
+not free storage and does not use quarantine.
 
 ## Find, review, organize
 
-1. Run **Rummage**. Scuttle checks files directly in Desktop, Downloads, and
+1. Start a **Scan**. Scuttle checks files directly in Desktop, Downloads, and
    Documents; custom scan-root choices limit those locations. Existing folders
    are not recursively searched for organization.
-2. Choose **Organize…** in Findings. Recent screenshots are included, even when
+2. Open **Organize files** in the sidebar. Recent screenshots are included, even when
    cleanup has nothing to suggest.
 3. Select the files. Screenshots have local, bounded thumbnail previews. Choose
    **Change folder** to select another destination with the native folder picker.
@@ -32,15 +32,14 @@ without asking for additional permissions.
 
 ## A way back
 
-Open **Organization history** from Findings, even when there is nothing to clean up.
-Each batch has per-file outcomes, **Open folder**, and **Undo**. History and
-recovery records survive restarts and never expire with the Drawer.
+Past batches are listed on the same page. Each batch has per-file outcomes, **Open folder**, and **Undo**. History and
+recovery records survive restarts and never expire with quarantine.
 
 Undo checks both identity and a content hash. Edited, replaced, missing, or
 protected files stay where they are. An occupied original path is never
 overwritten; clear the conflict yourself and retry Undo. Missing original folders
 are recreated when their paths are safe. Files left behind during organization
-can be reviewed again; changed files need another rummage.
+can be reviewed again; changed files need another scan.
 
 ## What a move guarantees
 
@@ -51,8 +50,8 @@ ancestors are checked again before execution. Links are refused. If a collision
 appears after review, that item stays in place instead of silently receiving a
 new name.
 
-Moves use the same no-replace, identity-checked transfer primitives as the
-Drawer. Across drives, Scuttle copies to a temporary file, verifies the entire
+Moves use the same no-replace, identity-checked transfer primitives as
+quarantine. Across drives, Scuttle copies to a temporary file, verifies the entire
 content, publishes without replacement, and removes the source last. This needs
 space for both copies. Extended attributes, alternate data streams, and custom
 access rules are not preserved across drives; the review explains this.

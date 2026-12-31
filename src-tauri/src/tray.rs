@@ -44,7 +44,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> bool {
 }
 
 fn build<R: Runtime>(app: &AppHandle<R>) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let menu = menu(app, "Nothing to report yet.", false)?;
+    let menu = menu(app, "Not scanned yet.", false)?;
 
     TrayIconBuilder::with_id(TRAY_ID)
         // macOS recolours a template image for light and dark menu bars, and
@@ -111,8 +111,8 @@ fn windows_taskbar_is_light() -> bool {
 /// The menu, rebuilt whenever the status line changes.
 fn menu<R: Runtime>(app: &AppHandle<R>, status: &str, offer_pause: bool) -> tauri::Result<Menu<R>> {
     let open = MenuItem::with_id(app, ids::OPEN, "Open Scuttle", true, None::<&str>)?;
-    let rummage = MenuItem::with_id(app, ids::RUMMAGE, "Rummage now", true, None::<&str>)?;
-    let drawer = MenuItem::with_id(app, ids::DRAWER, "Open the Drawer", true, None::<&str>)?;
+    let rummage = MenuItem::with_id(app, ids::RUMMAGE, "Scan now", true, None::<&str>)?;
+    let drawer = MenuItem::with_id(app, ids::DRAWER, "Open Quarantine", true, None::<&str>)?;
     // Not clickable: it is a sentence, not a control.
     let status_item = MenuItem::with_id(app, ids::STATUS, status, false, None::<&str>)?;
     let settings = MenuItem::with_id(app, ids::SETTINGS, "Settings", true, None::<&str>)?;
@@ -180,7 +180,7 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
 /// much. Never a count of problems.
 fn status_line(state: &AppState) -> String {
     let Ok(Some(scan)) = state.store().latest_scan() else {
-        return "Nothing looked at yet.".into();
+        return "Not scanned yet.".into();
     };
 
     let when = scan
@@ -189,12 +189,12 @@ fn status_line(state: &AppState) -> String {
         .unwrap_or_else(|| "recently".into());
 
     let what = match scan.candidates_found {
-        0 => "nothing worth a look".to_string(),
-        1 => "1 thing worth a look".to_string(),
-        n => format!("{n} things worth a look"),
+        0 => "nothing to review".to_string(),
+        1 => "1 item to review".to_string(),
+        n => format!("{n} items to review"),
     };
 
-    format!("Last look {when} — {what}")
+    format!("Last scan {when}: {what}")
 }
 
 /// Rough, and deliberately so: a menu does not need the minute.

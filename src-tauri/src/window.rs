@@ -14,7 +14,8 @@
 //! * With background mode off, or with no tray to return from, behaviour is
 //!   exactly what it was before any of this existed.
 
-use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 use crate::commands::AppState;
 
@@ -62,8 +63,147 @@ fn announce<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Where the window was when it was last put away. The place is in physical
+/// pixels, which is how displays are laid out next to each other; the size is
+/// not, so that it is as large on whatever display it comes back to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub x: i32,
+    pub y: i32,
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
+}
+
+/// Smallest size everything still fits in; also in `tauri.conf.json`.
+const LEAST: (f64, f64) = (880.0, 560.0);
+
+/// A display's work area in physical pixels, and its scale factor.
+type Display = ((i32, i32, u32, u32), f64);
+
+/// The frame to use, given the displays there are now. One that would leave
+/// nothing to take hold of, because a display is gone, is not used at all.
+fn fitting(saved: Frame, displays: &[Display]) -> Option<Frame> {
+    let shown = |(area, scale): &&Display| {
+        let (x, y, w, h) = *area;
+        let width = (saved.width * scale) as i32;
+        let across = (saved.x + width).min(x + w as i32) - saved.x.max(x);
+        // The title bar is what a window is moved by.
+        across >= (120.0 * scale) as i32
+            && saved.y >= y
+            && saved.y < y + h as i32 - (40.0 * scale) as i32
+    };
+    let (area, scale) = displays.iter().find(shown)?;
+    let most = (f64::from(area.2) / scale, f64::from(area.3) / scale);
+    Some(Frame {
+        width: saved.width.min(most.0).max(LEAST.0),
+        height: saved.height.min(most.1).max(LEAST.1),
+        ..saved
+    })
+}
+
+/// Put the window where it was, before anybody sees it.
+pub fn recall_frame<R: Runtime>(app: &AppHandle<R>) {
+    let (Some(window), Some(state)) = (main_window(app), app.try_state::<AppState>()) else {
+        return;
+    };
+    let Ok(Some(saved)) = state.store().window_frame() else {
+        return;
+    };
+    let displays: Vec<Display> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| {
+            let area = monitor.work_area();
+            (
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                ),
+                monitor.scale_factor(),
+            )
+        })
+        .collect();
+    let Some(frame) = fitting(saved, &displays) else {
+        return;
+    };
+    let _ = window.set_position(PhysicalPosition::new(frame.x, frame.y));
+    let _ = window.set_size(tauri::LogicalSize::new(frame.width, frame.height));
+    if frame.maximized {
+        let _ = window.maximize();
+    }
+}
+
+/// Remember where the window is. Called when it is put away or closed, not
+/// while it is being dragged about.
+pub fn remember_frame<R: Runtime>(app: &AppHandle<R>) {
+    let (Some(window), Some(state)) = (main_window(app), app.try_state::<AppState>()) else {
+        return;
+    };
+    // Minimised or full-screen is not a size to come back to.
+    if window.is_minimized().unwrap_or(true) || window.is_fullscreen().unwrap_or(true) {
+        return;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let before = state.store().window_frame().ok().flatten();
+    let frame = match (maximized, before) {
+        (true, Some(before)) => Frame {
+            maximized,
+            ..before
+        },
+        _ => {
+            let (Ok(at), Ok(size), Ok(scale)) = (
+                window.outer_position(),
+                window.inner_size(),
+                window.scale_factor(),
+            ) else {
+                return;
+            };
+            let size = size.to_logical::<f64>(scale);
+            Frame {
+                x: at.x,
+                y: at.y,
+                width: size.width,
+                height: size.height,
+                maximized,
+            }
+        }
+    };
+    if let Err(error) = state.store().save_window_frame(&frame) {
+        tracing::debug!(%error, "could not remember the window");
+    }
+}
+
+/// Make what the system draws around the page match the page, and what shows
+/// before the page does.
+pub fn dress<R: Runtime>(app: &AppHandle<R>, appearance: &str) {
+    let theme = match appearance {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    for window in app.webview_windows().values() {
+        let _ = window.set_theme(theme);
+        let dark = window.theme().is_ok_and(|now| now == tauri::Theme::Dark);
+        let _ = window.set_background_color(Some(canvas(dark)));
+    }
+}
+
+/// `--canvas` of either theme, in `tokens.css`.
+pub fn canvas(dark: bool) -> tauri::window::Color {
+    if dark {
+        tauri::window::Color(0x13, 0x17, 0x16, 0xFF)
+    } else {
+        tauri::window::Color(0xF7, 0xF6, 0xF3, 0xFF)
+    }
+}
+
 /// Put Scuttle away without quitting it.
 pub fn conceal<R: Runtime>(app: &AppHandle<R>) {
+    remember_frame(app);
     if let Some(window) = main_window(app) {
         let _ = window.hide();
     }
@@ -167,4 +307,46 @@ pub fn finish_before_quitting<R: Runtime>(app: &AppHandle<R>, state: &AppState) 
 /// Ask the window to go somewhere. Ignored if nobody is listening yet.
 pub fn ask_frontend_to<R: Runtime>(app: &AppHandle<R>, intent: &str) {
     let _ = app.emit(INTENT, intent.to_string());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAPTOP: Display = ((0, 50, 2880, 1700), 2.0);
+    const DESK: Display = ((2880, 0, 2560, 1400), 1.0);
+
+    fn frame(x: i32, y: i32, width: f64, height: f64) -> Frame {
+        Frame {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+        }
+    }
+
+    #[test]
+    fn the_window_comes_back_where_it_was() {
+        let there = frame(3000, 100, 1200.0, 800.0);
+        assert_eq!(fitting(there, &[LAPTOP, DESK]), Some(there));
+    }
+
+    #[test]
+    fn a_display_that_is_gone_does_not_take_the_window_with_it() {
+        let there = frame(3000, 100, 1200.0, 800.0);
+        assert_eq!(fitting(there, &[LAPTOP]), None);
+        // Nor does one that has been moved, so that only a sliver would show.
+        assert_eq!(fitting(frame(2800, 100, 1000.0, 700.0), &[LAPTOP]), None);
+        assert_eq!(fitting(frame(100, 1690, 1000.0, 700.0), &[LAPTOP]), None);
+        assert_eq!(fitting(there, &[]), None);
+    }
+
+    #[test]
+    fn it_is_never_larger_than_the_display_or_too_small_to_use() {
+        let large = fitting(frame(0, 50, 2400.0, 1390.0), &[LAPTOP]).unwrap();
+        assert_eq!((large.width, large.height), (1440.0, 850.0));
+        let small = fitting(frame(0, 50, 200.0, 100.0), &[LAPTOP]).unwrap();
+        assert_eq!((small.width, small.height), LEAST);
+    }
 }

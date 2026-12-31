@@ -14,7 +14,7 @@ use crate::model::{Category, Origin, OriginKind};
 use crate::safety::paths;
 use crate::scanning::measure::Effort;
 use crate::scanning::{CandidateSink, Detector, ScanContext};
-use crate::workshop::{self, Discovery, Ground, Look, Place, Unit};
+use crate::workshop::{self, Checked, Discovery, Ground, Look, Place, Survey, Unit};
 
 pub struct WorkshopDetector {
     effort: Effort,
@@ -51,7 +51,7 @@ impl Detector for WorkshopDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Working out which build output is still part of the work"
+        "Checking which build output is still in use"
     }
 
     fn enabled(&self, ctx: &ScanContext) -> bool {
@@ -97,7 +97,10 @@ impl Detector for WorkshopDetector {
         }
         let found = Rc::new(found);
         let look = look.knows(Rc::clone(&found));
-        let kinds = describe_grounds(&found.places, &look);
+        let stacks = stacks_of(&found.places, &look);
+        let kinds = in_words(&stacks);
+        let mut survey = Survey::default();
+        ctx.note_projects_found(found.grounds.len() as u64);
 
         for (place, ground) in &found.places {
             if ctx.cancelled() {
@@ -110,7 +113,25 @@ impl Detector for WorkshopDetector {
             ctx.looking_at(ground.name());
             for unit in workshop::recognise(place, &look) {
                 let origin = origin_for(&unit, place, ground, &found.grounds, &kinds, &look);
-                emit(unit, place, ground, origin, &look, sink);
+                let Some(checked) = workshop::check(&unit, place, ground, &look) else {
+                    continue;
+                };
+                survey.note(&unit, &checked, ground);
+                hand_on(unit, checked, place, ground, origin, &look, sink);
+            }
+        }
+        for ground in &found.grounds {
+            if ctx.cancelled() {
+                return;
+            }
+            if ctx.ignores.sets_aside(&ground.root) {
+                continue;
+            }
+            ctx.looking_at(ground.name());
+            let stack = stacks.get(&ground.root).cloned().unwrap_or_default();
+            let stack = stack.into_iter().map(str::to_string).collect();
+            if let Some(project) = survey.project(ground, &found, stack, &look) {
+                ctx.note_project(project);
             }
         }
         for ground in &found.grounds {
@@ -270,9 +291,21 @@ pub(super) fn emit(
     look: &Look<'_>,
     sink: &mut dyn CandidateSink,
 ) -> bool {
-    let Some(checked) = workshop::check(&unit, place, ground, look) else {
-        return false;
-    };
+    match workshop::check(&unit, place, ground, look) {
+        Some(checked) => hand_on(unit, checked, place, ground, origin, look, sink),
+        None => false,
+    }
+}
+
+fn hand_on(
+    unit: Unit,
+    checked: Checked,
+    place: &Place,
+    ground: &Ground,
+    origin: Origin,
+    look: &Look<'_>,
+    sink: &mut dyn CandidateSink,
+) -> bool {
     let Some(finding) = workshop::finding(unit, checked, place, ground, origin, look) else {
         return false;
     };
@@ -336,19 +369,26 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// "Rust and Bevy", "TypeScript": the line under a project's name.
-fn describe_grounds(places: &[(Place, Arc<Ground>)], look: &Look<'_>) -> Kinds {
-    let mut kinds: BTreeMap<PathBuf, Vec<&'static str>> = BTreeMap::new();
+type Stacks = BTreeMap<PathBuf, Vec<&'static str>>;
+
+/// Every kind of project there is in each of them, in the order they turn up.
+fn stacks_of(places: &[(Place, Arc<Ground>)], look: &Look<'_>) -> Stacks {
+    let mut stacks = Stacks::new();
     for (place, ground) in places {
-        let known = kinds.entry(ground.root.clone()).or_default();
+        let known = stacks.entry(ground.root.clone()).or_default();
         for kind in workshop::kinds_of(place, look) {
             if !known.contains(&kind) {
                 known.push(kind);
             }
         }
     }
-    kinds
-        .into_iter()
+    stacks
+}
+
+/// "Rust and Bevy", "TypeScript": the line under a project's name.
+fn in_words(stacks: &Stacks) -> Kinds {
+    stacks
+        .iter()
         .map(|(root, kinds)| {
             let text = match kinds.as_slice() {
                 [] => String::new(),
@@ -356,7 +396,7 @@ fn describe_grounds(places: &[(Place, Arc<Ground>)], look: &Look<'_>) -> Kinds {
                 [one, two] => format!("{one} and {two}"),
                 [one, two, ..] => format!("{one}, {two} and more"),
             };
-            (root, text)
+            (root.clone(), text)
         })
         .collect()
 }

@@ -47,7 +47,7 @@ pub fn toggle<R: Runtime>(app: &AppHandle<R>, rect: Rect) {
             Ok(window) => window,
             Err(err) => {
                 // The native menu still works; nothing is stranded.
-                tracing::warn!(error = %err, "the burrow could not be built");
+                tracing::warn!(error = %err, "the quick panel could not be built");
                 return;
             }
         },
@@ -78,8 +78,13 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
         .shadow(true)
         .visible(false)
         .focused(false)
-        .background_color(tauri::window::Color(0xF4, 0xEF, 0xE6, 0xFF))
+        .background_color(crate::window::canvas(false))
         .build()?;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(settings) = state.store().settings() {
+            crate::window::dress(app, &settings.appearance);
+        }
+    }
 
     // Clicking anywhere else puts it away, like every other tray popover.
     let handle = window.clone();
@@ -189,13 +194,14 @@ pub struct BurrowStatus {
     pub found: u64,
     /// Of those, how many Scuttle suggests.
     pub suggested: u64,
+    /// What those come to, nothing counted twice.
+    pub suggested_bytes: u64,
     pub drawer_items: u64,
     pub drawer_bytes: u64,
     /// Held items an interruption left for a person to look at.
     pub needs_attention: u64,
     /// What Scuttle is busy with right now, in words, if anything.
     pub busy: Option<String>,
-    pub personality: crate::storage::Personality,
     pub reduced_motion: Option<bool>,
     /// "system", "light" or "dark", so the burrow matches the window.
     pub appearance: String,
@@ -205,31 +211,25 @@ pub fn status(state: &AppState) -> crate::Result<BurrowStatus> {
     let store = state.store();
     let settings = store.settings()?;
     let latest = store.latest_scan()?;
-    let (found, suggested) = match &latest {
+    let totals = match &latest {
         Some(scan) => {
             let candidates = store.candidates_for_scan(&scan.id).unwrap_or_default();
-            let suggested = candidates
-                .iter()
-                .filter(|c| {
-                    c.assessment.eligibility == crate::safety::assess::Eligibility::Suggested
-                })
-                .count() as u64;
-            (candidates.len() as u64, suggested)
+            crate::results::Totals::of(candidates.iter())
         }
-        None => (0, 0),
+        None => crate::results::Totals::default(),
     };
     let held = store.held_quarantine()?;
     Ok(BurrowStatus {
         now_unix: crate::commands::now_unix(),
         has_looked: latest.is_some(),
         last_look_unix: latest.as_ref().and_then(|s| s.finished_unix),
-        found,
-        suggested,
+        found: totals.recommended.count + totals.review.count + totals.noticed.count,
+        suggested: totals.recommended.count,
+        suggested_bytes: totals.recommended.bytes,
         drawer_items: held.len() as u64,
         drawer_bytes: held.iter().map(|r| r.size).sum(),
         needs_attention: held.iter().filter(|r| r.attention).count() as u64,
         busy: state.current_operation().map(|op| op.doing().to_string()),
-        personality: settings.personality,
         reduced_motion: settings.reduced_motion,
         appearance: settings.appearance.clone(),
     })

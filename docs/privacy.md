@@ -15,10 +15,10 @@ and about once a day while it stays running. It carries no identifier and nothin
 about your files; like any web request it reveals your IP address to GitHub and
 the standard `User-Agent` of the update library. Nothing is downloaded until you
 choose to, and downloading fetches a release file from the same place. You can
-turn the checks off in Settings → About (*Automatically check for updates*);
-*Check for updates* then still works when you ask.
+turn the checks off in **Settings → About**; **Check for updates** then still
+works when you ask.
 
-This is the reason the dependency tree now contains an HTTP client: it is there
+This is the reason the dependency tree contains an HTTP client: it is there
 for updates and for nothing else, and every update it fetches is verified
 against a signature before it is used.
 
@@ -44,12 +44,12 @@ scan or the move is over.
    build tools leave in their output, and from Git the index, the last commit's
    list of files and the ignore rules. Source files are never opened, only
    measured. Nothing is run, not even Git. This is on unless you switch off
-   *Look in my projects*, and background checks do it too.
+   **Scan projects**, and background checks do it too.
 2. **Game launchers.** The records Steam, Epic, GOG and Ubisoft keep of what is
    installed and where.
 3. **Duplicate detection** hashes file contents (BLAKE3) to confirm that two
    same-size files really are identical. The hash is compared and, for
-   files under 128 MB that go into the Drawer, stored. The contents are never
+   files under 128 MB that go to quarantine, stored. The contents are never
    stored.
 4. **Screenshot grouping** decodes images to compute a 64-bit perceptual hash,
    to find near-identical captures. The image is decoded, hashed and dropped.
@@ -58,7 +58,7 @@ scan or the move is over.
    are read once to compare checksums. Nothing is stored or unpacked.
 6. **Application metadata** — `Info.plist` on macOS, the uninstall registry on
    Windows — is read to find out what is installed.
-7. **Opt-in dependency cache preview** reads bounded Maven POMs and
+7. **Dependency cache inspection**, if you switch it on, reads bounded Maven POMs and
    `_remote.repositories` origin markers, Gradle dependency lockfiles and wrapper
    properties, Node `package.json`, npm lockfiles/shrinkwrap and selected Yarn
    package manifests. It does not execute tools or scripts, read Maven/npm/Gradle
@@ -104,19 +104,19 @@ A single SQLite database:
 - macOS — `~/Library/Application Support/Scuttle/scuttle.db`
 - Windows — `%LOCALAPPDATA%\Scuttle\scuttle.db`
 
-It holds scan runs, findings, evidence, what you kept or ignored, Drawer
-records, where the Drawers are, cleanup history and settings. Findings include
+It holds scan runs, findings, evidence, what you kept or excluded, quarantine
+records, where the quarantine folders are, cleanup history and settings. Findings include
 full paths — they have to, since that's what the actions operate on.
 
 For a build it stores which project it belongs to, sizes, dates, and one
 fingerprint made from the names, sizes and dates inside, so that the same thing
-can be recognised before it moves. No source contents and no Git history.
+can be recognized before it moves. No source contents and no Git history.
 
 It does **not** hold an index of your filesystem. Scuttle is not Spotlight.
 Only files that became findings are recorded, and old scans are pruned on
 launch.
 
-What is in the Drawer lies beside it under `Quarantine/`, one directory per item,
+What is in quarantine lies beside it under `Quarantine/`, one directory per item,
 with a JSON manifest recording where each came from and why. Things from another
 drive are held on that drive instead, in a hidden folder called
 `.scuttle-drawer` that only your account can open where the drive supports that.
@@ -126,8 +126,9 @@ If the database is ever damaged, Scuttle sets it aside as
 delete the old file.
 
 To remove everything Scuttle knows, quit it and delete that directory, and
-`.scuttle-drawer` on other drives you cleaned. (Put back anything you still want
-from the Drawer first — deleting the folders deletes what is in them.)
+`.scuttle-drawer` on other drives you cleaned. (Restore anything you still want
+from quarantine first: deleting the folders deletes what is in them.) **Settings →
+Privacy** clears the scan results or the history alone.
 
 ## Logging
 
@@ -139,7 +140,8 @@ So:
 - Non-fatal traversal errors keep only the final path component, never the
   full path.
 - File contents are never logged.
-- Detailed paths appear in the dry-run and dependency cache preview reports,
+- Detailed paths appear in the dry-run and dependency cache reports,
+  and in what the command line prints,
   which you have to ask for explicitly, and in `SCUTTLE_LOG=debug` output.
 
 Logs go to stderr. Scuttle does not write a log file.
@@ -154,7 +156,7 @@ all when you are not looking at it.
 
 ### Staying in the menu bar
 
-"Keep Scuttle in the menu bar" (on Windows, "in the system tray") makes closing
+**Keep Scuttle in the menu bar** (on Windows, in the system tray) makes closing
 the window hide it instead of quitting. Quitting — from the icon's own menu,
 with ⌘Q, or by logging out or shutting down — always quits, and Scuttle never
 delays a shutdown. Quitting stops its background work with it: there is no
@@ -162,15 +164,15 @@ helper process, no service and no daemon.
 
 ### Background checks
 
-"Check occasionally in the background" is a separate setting, and needs the
-first one. When it is on, Scuttle looks around at most once a day.
+**Check in the background** is a separate setting, and needs the
+first one. When it is on, Scuttle scans at most once a day.
 
-**What a background check looks at is deliberately less than a rummage.** It
+**What a background check looks at is deliberately less than a scan you start.** It
 uses the same folders, the same decisions of yours and the same safety rules,
 and it reads the small files that say what a project is (the first two points
 above). It opens no file of your own, so it cannot find duplicates,
 near-identical screenshots or archives already unpacked, all of which need
-reading. The findings screen says so, because an empty list should not be
+reading. The application says so, because an empty list should not be
 mistaken for a place that was searched.
 
 It never moves, deletes or selects anything. Discovery and modification stay
@@ -200,7 +202,7 @@ Off by default, and a third separate setting. Permission is asked for at the
 moment you turn it on, and refusing it leaves everything else working.
 
 At most one summary a day, only when something genuinely new has turned up,
-and only ever counts by category — "3 old installers worth a look". Filenames
+and only ever counts by category — "3 old installers to review". Filenames
 and paths are never in it, because a summary can appear on a lock screen.
 These are ordinary system notifications, so Focus and Do Not Disturb apply
 normally; Scuttle has no pop-up of its own.
@@ -230,5 +232,5 @@ The local SQLite database also stores organization opportunities, registered
 destinations, successful grouping preferences, and a separate durable move
 journal. The journal contains original and destination paths, file identities,
 content hashes, timestamps and per-file outcomes. It supports recovery and Undo
-after a restart and is not pruned with scans or expired with the Drawer. Review
+after a restart and is not pruned with scans or expired with quarantine. Review
 plans stay in memory and must be rebuilt after restarting.

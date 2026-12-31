@@ -49,8 +49,8 @@ operation gate. File-changing tests use temporary trees.
 
 Run the checks on both macOS and Windows through CI. A passing local macOS run
 does not verify Windows filesystem or installer behavior. After those checks,
-follow the native smoke tests in [releasing.md](releasing.md), including putting
-fixture files in the Drawer and restoring them, and the update checks in
+follow the native smoke tests in [releasing.md](releasing.md), including moving
+fixture files to quarantine and restoring them, and the update checks in
 [updates.md](updates.md). Browser previews cannot establish those guarantees.
 
 Some existing platform smoke tests inspect the live process list and disk
@@ -64,14 +64,22 @@ With the dev server running, open
 [http://localhost:5273/preview.html](http://localhost:5273/preview.html).
 
 It mounts the real interface against fixture data, with a scene picker for
-every screen and every awkward state — nothing found, a look that was not
-complete, a build in use, a folder with save data in it, a duplicate group — plus
-a light/dark switch. Add `?focus` to hide the picker; the screenshots in
-`docs/media/` are taken that way at 1180 × 800.
+every page and every awkward state: nothing found, a scan that was not complete, a
+build in use, a folder with save data in it, a duplicate group. It has a light and
+dark switch. Everything in it is invented, and buttons that would touch files do
+nothing.
 
-This is how to work on the interface. Waiting for a real rummage to produce a
-high-risk oddment so you can check its layout is not a good use of an
-afternoon.
+This is how to work on the interface. Waiting for a real scan to produce one odd
+finding so you can check its layout is not a good use of an afternoon.
+
+`?focus` hides the picker, and other parameters choose what is shown. The
+screenshots in `docs/media/` are taken that way, at the size the window opens at,
+in both themes:
+
+```sh
+npm run screenshots                  # with `npm run dev` running
+npm run screenshots -- overview      # only some
+```
 
 It is dev-only: `preview.html` is not an input to the production build, so
 `src/dev/` never reaches a shipped bundle.
@@ -79,47 +87,53 @@ It is dev-only: `preview.html` is not an input to the production build, so
 ## The dry run
 
 ```
-Settings → Diagnostics → Open diagnostics
+Settings → Scanning → Diagnostics → Dry run
 ```
 
 Classifies everything and changes nothing. It is sorted the way the findings are
 (recommended, for review, protected) with the evidence behind each line, and it
 prints full paths because the report was explicitly requested. What a look could
-not cover comes first. The dependency cache preview in Settings also shows full
-paths.
+not cover comes first. The dependency cache inspection also shows full paths.
 
 From a terminal, use `scuttle --dry-run`. Both look where Settings says and honor
-Keep and ignore decisions, so the report shows what a rummage would.
+Keep and ignore decisions, so the report shows what a scan would.
 `--developer-debris` looks in projects even if that is switched off. Neither
-moves a file or saves a scan. Both include the dependency cache preview when its
+moves a file or saves a scan. Both include the dependency cache inspection when its
 separate setting is enabled. The desktop command runs on a blocking worker while
 holding the operation gate, so it cannot freeze the window or overlap a move.
 
 To try it on something other than your own files, point `HOME` at a folder of
-your own making: where Scuttle looks, its database and its Drawer all follow from
+your own making: where Scuttle looks, its database and its quarantine all follow from
 it. On macOS nothing outside that folder is looked at then: no other drive, no
 temporary files, no agent's session folders. Only what is installed and what is
 running still comes from the real computer.
+
+`node scripts/demo/fixtures.mjs <folder>` makes such a home, with projects, builds
+of two compilers, an agent's worktree, installers and leftovers:
+
+```sh
+node scripts/demo/fixtures.mjs /tmp/sam
+HOME=/tmp/sam TMPDIR=/tmp/sam/tmp src-tauri/target/debug/scuttle scan
+```
 
 The browser workbench uses sample data. Its controls verify presentation;
 filesystem operations, operating-system permissions and updater installation
 need a native build. See [releasing.md](releasing.md) for the release checks.
 
 It also tells you when the ground truth was missing: an unreadable process
-list, or no installed applications discovered. In that state ghost detection
-cannot be trusted, and knowing that up front saves debugging the wrong thing.
+list, or no installed applications discovered. In that state application
+leftovers cannot be trusted, and knowing that up front saves debugging the wrong thing.
 
-## Dependency cache preview
+## Dependency cache inspection
 
-Settings → Dependency caches → Preview dependency caches → Inspect dependency
-caches starts a foreground, read-only inspection, enabled separately from *Look in
-my projects*. It uses the same project folders, plus known cache locations and
+**Settings → Developer → Dependency caches** starts a foreground, read-only
+inspection, enabled separately from **Scan projects**. It uses the same project folders, plus known cache locations and
 explicitly added custom locations. It never runs in
 background checks, executes project scripts or downloads dependencies.
 
 Regression fixtures cover queued cancellation and retry, disappearing entries,
 Keep decisions inside version directories, plugin/dependency nesting, shared
-lockfile references, pnpm executable blobs and recovery of legacy Drawer items.
+lockfile references, pnpm executable blobs and recovery of older quarantine items.
 Reference indexes are built once per inspection; matching each cache entry does
 not walk every project lockfile again. Metadata classification uses the existing
 stat result rather than reopening each entry for its identity.
@@ -127,7 +141,7 @@ stat result rather than reopening each entry for its identity.
 Current adapters produce kept or insufficient-evidence results only. Do not
 turn incomplete coverage or modification dates into unused-dependency evidence.
 Supported layouts and remaining limits are described in
-[user guide](using-scuttle.md#dependency-cache-preview) and [safety.md](safety.md).
+[user guide](using-scuttle.md#dependency-cache-inspection) and [safety.md](safety.md).
 
 ## Logging
 
@@ -160,7 +174,7 @@ fn restoring_never_overwrites_something_that_arrived_in_the_meantime() { … }
 Three layers:
 
 - **Unit tests** live beside the code. Path arithmetic, the protected table,
-  the evidence arithmetic, each detector and recogniser, the store, the Drawers.
+  the evidence arithmetic, each detector and recognizer, the store, quarantine.
   `workshop/ecosystem_tests.rs` has one small project for every tool Scuttle
   knows, and checks each time that without the one proving file nothing is found.
 - **Integration tests** (`src-tauri/tests/`) run the whole application over
@@ -170,11 +184,13 @@ Three layers:
   home, from the first scan to getting the space back. `damage.rs` breaks the
   database, `decisions.rs` checks that what somebody kept stays kept, and
   `locations.rs` moves folders to other drives and leaves links behind.
-- **Frontend tests** cover formatting, voice and colour. The voice tests check
+- **Command line tests** (`src-tauri/src/cli/tests.rs`) type commands into a made-up
+  home and read what comes back, including every way of not saying yes.
+- **Frontend tests** cover the pages, keyboard shortcuts, formatting, wording and
+  color. The wording tests check
   that the outcome copy contains no exclamation marks, no shouting and no
   manufactured urgency. The palette tests read `tokens.css` itself and assert
-  every text colour clears WCAG AA against its surface in both themes — the
-  light palette once shipped small text at 2.76:1.
+  every text color clears WCAG AA against its surface in both themes.
 
 File-changing tests use temporary fixture trees, never real user files.
 If you need a new tree, extend `src-tauri/tests/fixtures.rs`,
@@ -202,7 +218,7 @@ cargo run --release --example scan_bench --manifest-path src-tauri/Cargo.toml --
 
 Builds a home with about that many files in a temporary folder and times the
 first scan, another one, a background check, stopping, a preview, moving and
-putting back, with processor time and memory. Give a folder as second argument to
+restoring, with processor time and memory. Give a folder as second argument to
 keep the files for another run; two million of them take a few minutes to make.
 The latest numbers are in [architecture.md](architecture.md#performance).
 
@@ -224,7 +240,7 @@ re-checking when you change the platform layer:
 
 The Windows registry detail is not a footnote: an application registered only
 in the `WOW6432Node` view would look uninstalled, and Scuttle would call its
-data a ghost. Both views are read.
+data a leftover. Both views are read.
 
 ## Project layout
 
@@ -232,25 +248,28 @@ data a ghost. Both views are read.
 src/                     React
   app/                   shell, state
   features/              one directory per experience
-  visuals/               the creature, glyphs, category metadata
+  components/            buttons, menus, sheets, tables
+  visuals/               the mark, icons, category metadata
   lib/                   IPC, types, formatting
   styles/                tokens, base
   dev/                   the design workbench (dev-only)
 
 src-tauri/src/           Rust
   commands/              IPC surface, app state, moves, dry run
+  cli/                   the command line; bin/scuttle-cli.rs is its Windows shell
   scanning/              traversal, measuring folders, orchestration
   detectors/             one file per detector
-  workshop/              recognisers: builds, tool caches, agents, games
+  workshop/              recognizers: builds, tool caches, agents, games; projects
   dependency_cache/      bounded Maven/Gradle/Node inventory and retention policy
   evidence/              observations → verdicts
   safety/                paths, protected table, action gate
   results.rs             findings → groups, levels and totals
+  profiles.rs            which findings a profile lists
   accounting.rs          every byte counted once
   kept.rs                what somebody decided to keep
-  quarantine/            the Drawers: move, restore, remove
+  quarantine/            move, restore, remove, on each drive
   organization/          gathering files into folders, with undo
-  storage/               SQLite behind a repository
+  storage/               SQLite behind a repository, cleanup sessions
   platform/              macOS, Windows, and the fixture platform
   space/                 the storage explanation
   background/            the optional scheduler: when to look, what to say
@@ -268,11 +287,22 @@ function of the clock, the persisted state and what the machine reports. The
 thread does nothing but call it and act on the answer. Anything that needs
 testing against time belongs in there, not in the thread.
 
-The tray glyphs under `src-tauri/icons/tray/` are generated and committed:
+## Icons
 
-```
-node scripts/tray-icons.mjs
+Every icon and logo is generated from the shapes in `scripts/brand.mjs`, and
+committed:
+
+```sh
+npm run brand
 ```
 
-It needs no dependency beyond Node, and the build never runs it — the PNGs in
-the repository are what ship.
+It needs nothing beyond Node, and the build never runs it: the files in the
+repository are what ships. [`brand/README.md`](../brand/README.md) says which is
+which.
+
+## Words
+
+The interface says what happens to a file in the words a system would use: scan,
+move to quarantine, restore, remove permanently. No metaphors, no urgency, no
+exclamation marks. Stored names are older than the interface; see
+[Names that stay](architecture.md#names-that-stay).

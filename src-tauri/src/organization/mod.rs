@@ -408,7 +408,7 @@ fn check_source(state: &AppState, o: &Opportunity) -> Result<()> {
     }
     if !fsx::identity_of(&o.path)?.is_same_state(&o.identity) {
         return Err(refuse(
-            "This file changed. Rummage again before organizing it.",
+            "This file changed. Scan again before organizing it.",
         ));
     }
     if state
@@ -476,7 +476,7 @@ pub fn plan(
             .items
             .iter()
             .find(|o| o.id == id && o.kind == kind)
-            .ok_or_else(|| refuse("The selection changed. Rummage again."))?
+            .ok_or_else(|| refuse("The selection changed. Scan again."))?
             .clone();
         let mut folder = destination.path.clone();
         if grouping == Grouping::Month {
@@ -561,7 +561,7 @@ pub fn create_batch(state: &AppState, plan_id: &str) -> Result<Batch> {
         .any(|i| !latest.items.iter().any(|o| o.id == i.opportunity.id))
     {
         return Err(refuse(
-            "A newer rummage replaced this selection. Review again.",
+            "A newer scan replaced this selection. Review it again.",
         ));
     }
     if !plan.items.iter().any(|i| i.note.is_none()) {

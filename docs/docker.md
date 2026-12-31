@@ -22,20 +22,18 @@ nothing. It is the closest thing to a container target here. Two things stop it:
   packaging.
 - More decisively, `platform::unsupported` is a stub. It knows nothing about
   where a Linux system keeps applications, caches or games, and
-  `installed_apps()` returns an empty list, which the dry run itself warns
-  about: *"No installed applications discovered — ghost detection is
-  untrustworthy here."* An image that scanned a mounted directory would report
-  confident nonsense. There is also no way to point a scan at an arbitrary path
-  from the command line; roots come from the platform layer.
+  `installed_apps()` returns an empty list, which leaves nothing to
+  tell a leftover from an application by. An image that scanned a mounted directory would report
+  confident nonsense.
 
   So a useful diagnostic image needs a real Linux platform implementation
   first. That is worth doing, and it is a different piece of work.
 
-**A demo in a browser.** The frontend alone is not Scuttle. Every screen it
+**A demo in a browser.** The frontend alone is not Scuttle. Every page it
 draws comes from the Rust core over IPC, and served on its own it renders
 `Unavailable` everywhere. There is a design workbench at `/preview.html` with
-fixed fixture data, but it is a tool for looking at components — its Rummage
-button does nothing and its drawer moves no files. Publishing that as a demo
+fixed fixture data, but it is a tool for looking at components — its Scan
+button does nothing and its quarantine moves no files. Publishing that as a demo
 would be presenting a mock-up as the product, which is worse than publishing
 nothing.
 

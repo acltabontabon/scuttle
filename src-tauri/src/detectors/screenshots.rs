@@ -206,9 +206,7 @@ impl Detector for ScreenshotDetector {
             .with(EvidenceKind::UntouchedFor { days });
 
             finding = add_identification(finding, shot, &fingerprints);
-            sink.emit(finding.saying(format!(
-                "A screenshot from {days} days ago.\n\nWhatever it was for, it is over now."
-            )));
+            sink.emit(finding.saying(format!("A screenshot from {days} days ago.")));
         }
     }
 }
@@ -300,15 +298,15 @@ fn burst_remark(count: usize, reclaimable: u64, shots: &[&Shot]) -> String {
         .unwrap_or(false);
 
     if count >= 12 && same_day {
-        format!("{count} screenshots.\n\nAll the same thing.\n\nRough afternoon?")
+        format!("{count} screenshots that look nearly the same, all taken within one day.")
     } else if same_day {
         format!(
-            "{count} versions of this, all from one sitting.\n\n{} of near-identical pixels.",
+            "{count} versions of this, all taken within one day.\n\n{} in all.",
             human_bytes(reclaimable)
         )
     } else {
         format!(
-            "{count} screenshots that look nearly identical.\n\n{} of repetition.",
+            "{count} screenshots that look nearly the same.\n\n{} in all.",
             human_bytes(reclaimable)
         )
     }
@@ -617,6 +615,6 @@ mod tests {
             .collect();
         let candidates = h.run(ScreenshotDetector::new(), files);
         let remark = one(&candidates).remark.clone().unwrap();
-        assert!(remark.contains("Rough afternoon"), "got: {remark}");
+        assert!(remark.contains("within one day"), "got: {remark}");
     }
 }

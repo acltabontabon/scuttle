@@ -49,7 +49,7 @@ function plan(items: PlannedItem[], cautions: MovePlan['cautions'] = []): MovePl
 describe('the review of a move', () => {
   it('says plainly whether a whole folder moves', () => {
     expect(shapeLine(item({ shape: 'file' }))).toBe('One file.')
-    expect(shapeLine(item({ shape: 'folder', contains: 1204 }))).toContain('1,204 things')
+    expect(shapeLine(item({ shape: 'folder', contains: 1204 }))).toContain('1,204 entries')
     expect(shapeLine(item({ shape: 'files_inside' }))).toContain('folder itself stays')
     const pieces = shapeLine(item({ shape: 'pieces', contains: 214, pieces: ['a', 'b'] }))
     expect(pieces).toContain('214 pieces')
@@ -92,10 +92,10 @@ describe('the review of a move', () => {
     expect(confirmLabel(plan([item({ impact: 'application_install' })]))).toBe(
       'Move this application folder',
     )
-    expect(confirmLabel(plan([item({}), item({ finding_id: 'g' })]))).toBe('Move 2 to the Drawer')
+    expect(confirmLabel(plan([item({}), item({ finding_id: 'g' })]))).toBe('Move 2 to quarantine')
   })
 
-  it('tells the truth about whether the Drawer will let go', () => {
+  it('tells the truth about whether anything ever expires', () => {
     expect(restoreLines(plan([item({ kept_until_removed: true })])).join(' ')).toContain(
       'never expires',
     )
@@ -105,7 +105,7 @@ describe('the review of a move', () => {
     const several = restoreLines(
       plan([item({ kept_until_removed: false }), item({ finding_id: 'g', kept_until_removed: false })]),
     ).join(' ')
-    expect(several).toContain('lets them go after 14 days')
+    expect(several).toContain('removes them permanently after 14 days')
     const lines = restoreLines(plan([item({ impact: 'application_install' })])).join(' ')
     expect(lines).toContain('cannot promise')
   })
@@ -113,7 +113,7 @@ describe('the review of a move', () => {
   it('never lets moving pass for freeing', () => {
     const lines = restoreLines(plan([item({ kept_until_removed: false })])).join(' ')
     expect(lines.toLowerCase()).toContain('space')
-    expect(lines).toMatch(/for good/)
+    expect(lines).toMatch(/removed from quarantine permanently/)
   })
 
   it('never jokes and never calls anything junk', () => {

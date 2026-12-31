@@ -38,7 +38,7 @@ impl Detector for CacheDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Checking caches Scuttle recognises"
+        "Checking application caches"
     }
 
     fn probe(&mut self, ctx: &ScanContext, sink: &mut dyn CandidateSink) {
@@ -120,7 +120,7 @@ fn remark(owner: &str, safety: CacheSafety, bytes: u64, idle_days: u32) -> Strin
             format!("{size} of {owner} cache.\n\n{}", safety.explanation())
         }
         _ if idle_days >= 120 => format!(
-            "{size} of {owner} cache, untouched for {idle_days} days.\n\n{}",
+            "{size} of {owner} cache, unchanged for {idle_days} days.\n\n{}",
             safety.explanation()
         ),
         _ => format!("{size} of {owner} cache.\n\n{}", safety.explanation()),

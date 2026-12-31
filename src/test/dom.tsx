@@ -2,7 +2,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach } from 'vitest'
 
-import { StoreContext, type Store } from '@/app/store'
+import { ScanContext, StoreContext, type ScanState, type Store } from '@/app/store'
 
 /** Rendering a screen against a hand-made store, and pressing things on it. */
 
@@ -15,7 +15,11 @@ afterEach(async () => {
   root = host = null
 })
 
-export async function show(ui: ReactNode, store: Partial<Store>): Promise<HTMLElement> {
+export async function show(
+  ui: ReactNode,
+  store: Partial<Store>,
+  scan?: ScanState,
+): Promise<HTMLElement> {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   if (!root || !host) {
     host = document.createElement('div')
@@ -23,8 +27,9 @@ export async function show(ui: ReactNode, store: Partial<Store>): Promise<HTMLEl
     root = createRoot(host)
   }
   const mounted = root
+  const page = <StoreContext.Provider value={store as Store}>{ui}</StoreContext.Provider>
   await act(async () =>
-    mounted.render(<StoreContext.Provider value={store as Store}>{ui}</StoreContext.Provider>),
+    mounted.render(scan ? <ScanContext.Provider value={scan}>{page}</ScanContext.Provider> : page),
   )
   return host
 }

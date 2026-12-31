@@ -1,422 +1,310 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { useMemo, useState } from 'react'
 
 import { App } from '@/app/App'
-import { StoreContext, type Store, type View } from '@/app/store'
-import type { Candidate, Findings, Settings } from '@/lib/types'
-import { isTerminal } from '@/features/move/progress'
+import { remember } from '@/app/remember'
+import { ScanContext, StoreContext, type Note, type Store, type View } from '@/app/store'
 import { BurrowView } from '@/features/burrow/Burrow'
-import { burrowLine } from '@/features/burrow/phrasing'
+import { isTerminal } from '@/features/move/progress'
 import { UpdateProvider } from '@/features/updates/UpdateProvider'
+import { indexOf, totalsOf } from '@/features/cleanup/browse'
+import { potential } from '@/features/cleanup/levels'
+import type { Findings, MovePlan, Profile, Settings } from '@/lib/types'
+import { DEVELOPER } from '@/visuals/categories'
+
 import {
   BACKGROUND_STATUS,
-  BURROW_SCENES,
   CANDIDATES,
-  DRAWER,
+  DRIVES,
   EMPTY_FINDINGS,
   FINDINGS,
   GLANCE_FINDINGS,
+  HELD,
+  manyFindings,
   MOVE_SCENES,
+  NO_FINDINGS,
+  planFor,
   REMOVAL_SCENES,
   REVIEW_SCENES,
+  SCAN_SCENES,
+  SESSIONS,
   SETTINGS,
   SPACE,
+  TRAY_SCENES,
   UPDATE_SCENES,
 } from './fixtures'
 
 import styles from './Preview.module.css'
 
 /**
- * The design workbench.
+ * The design workbench: the real application over made-up state, so that every
+ * page and every state of it can be looked at, the rare ones included. It is
+ * only there while developing, at `/preview.html`, and is not in the build.
  *
- * Reachable only at `/preview.html` during development. It mounts the real
- * application against fixture state so every screen, pile and verdict can be
- * looked at side by side — including the ones that are hard to produce on
- * demand, like "nothing found" and "this has save data in it".
- *
- * It is not part of the shipping bundle: `preview.html` is not an input to the
- * production build.
+ * What it opens with is in the address, for looking at one thing again and
+ * again: `?focus&page=developer&project=…&data=many&theme=dark&detail=b2`, and
+ * likewise `part`, `review`, `removal`, `move`, `scan`, `update`, `tray`, `section`,
+ * `profile` and `note`. `still` turns motion off, for a picture.
  */
+const DATA: Record<string, () => Findings> = {
+  usual: () => FINDINGS,
+  whole: () => ({ ...FINDINGS, incomplete: [], hiccups: EMPTY_FINDINGS.hiccups }),
+  glance: () => GLANCE_FINDINGS,
+  nothing: () => EMPTY_FINDINGS,
+  first: () => NO_FINDINGS,
+  many: () => manyFindings(400),
+}
 
-const SCENES: { id: string; label: string; view: View; findings: Findings }[] = [
-  { id: 'home', label: 'Home', view: { name: 'home' }, findings: FINDINGS },
-  { id: 'floor', label: 'The floor', view: { name: 'findings' }, findings: FINDINGS },
-  { id: 'empty', label: 'Found nothing', view: { name: 'findings' }, findings: EMPTY_FINDINGS },
-  {
-    id: 'glance',
-    label: 'After a background check',
-    view: { name: 'findings' },
-    findings: GLANCE_FINDINGS,
-  },
-  { id: 'builds', label: 'Only developer builds', view: { name: 'findings', category: 'developer_debris' }, findings: FINDINGS },
-  { id: 'shots', label: 'Only screenshots', view: { name: 'findings', category: 'screenshots' }, findings: FINDINGS },
-  { id: 'drawer', label: 'Drawer', view: { name: 'drawer' }, findings: FINDINGS },
-  { id: 'space', label: 'Space', view: { name: 'space' }, findings: FINDINGS },
-  { id: 'settings', label: 'Settings', view: { name: 'settings' }, findings: FINDINGS },
-]
+/** What the core does with a profile, near enough for looking at. */
+function narrowed(findings: Findings, profile: Profile): Findings {
+  if (profile === 'deep_review' || profile === 'custom') return findings
+  const index = indexOf(findings.groups)
+  const groups = findings.groups.flatMap((group) => {
+    const items = group.items.filter((item) =>
+      profile === 'developer'
+        ? DEVELOPER.includes(item.category)
+        : item.assessment.eligibility === 'suggested',
+    )
+    if (items.length === 0) return []
+    return [{ ...group, items, count: items.length, totals: totalsOf(items, index) }]
+  })
+  groups.sort((a, b) => potential(b.totals) - potential(a.totals))
+  return { ...findings, groups }
+}
 
-const DETAILS: { id: string; label: string }[] = [
-  { id: 'b2', label: 'Detail: old build output' },
-  { id: 'b1', label: 'Detail: current build' },
-  { id: 'g2', label: 'Detail: leftover with work in it' },
-  { id: 'g3', label: 'Detail: save data (refused)' },
-  { id: 's1', label: 'Detail: screenshot burst' },
-  { id: 'h1', label: 'Detail: heavy stray' },
-  { id: 'c1', label: 'Detail: duplicates' },
-  { id: 'o1', label: 'Detail: oddment' },
-]
+const asked = () => new URLSearchParams(window.location.search)
 
 export function Preview() {
-  const focused = new URLSearchParams(window.location.search).has('focus')
-  const [sceneId, setSceneId] = useState(SCENES[0]!.id)
-  const [navigation, setNavigation] = useState<View | null>(null)
-  const [detailId, setDetailId] = useState<string | null>(null)
-  const [previewSettings, setPreviewSettings] = useState<Settings>(SETTINGS)
-  const theme = previewSettings.appearance
-  const setTheme = (appearance: Settings['appearance']) => setPreviewSettings((current) => ({ ...current, appearance }))
-  const [moveId, setMoveId] = useState('none')
-  const [stream, setStream] = useState<{ running: boolean; result: string } | null>(null)
-  const [streamed, setStreamed] = useState<number | null>(null)
-  const streamStart = useRef(0)
-  const [detailsOpen, setDetailsOpen] = useState(false)
-  const [reviewId, setReviewId] = useState<string | null>(null)
-  const [removalId, setRemovalId] = useState<string | null>(null)
-  const [burrowId, setBurrowId] = useState<string | null>(null)
-  const reviewPlan = REVIEW_SCENES.find((r) => r.id === reviewId)?.plan ?? null
-  const removal = REMOVAL_SCENES.find((r) => r.id === removalId)?.removal ?? null
-  const burrowScene = BURROW_SCENES.find((b) => b.id === burrowId) ?? null
-
-  const scene = SCENES.find((s) => s.id === sceneId)!
-  const detail = detailId ? (CANDIDATES.find((c) => c.id === detailId) ?? null) : null
-
-  const baseScene = MOVE_SCENES.find((m) => m.id === moveId)!
-  // A stress run replaces the moving scene's counts with a fast-changing
-  // stream, to see what a burst of updates costs the interface.
-  const moveScene = useMemo(
+  const [first] = useState(() => {
+    const query = asked()
+    const part = query.get('part')
+    if (part) remember('developer.part', part)
+    return query
+  })
+  const [view, setView] = useState<View>(
     () =>
-      streamed !== null && baseScene.snapshot
-        ? { ...baseScene, snapshot: { ...baseScene.snapshot, processed: streamed, moved: streamed } }
-        : baseScene,
-    [baseScene, streamed],
+      ({
+        name: first.get('page') ?? 'overview',
+        ...(first.has('project') ? { project: first.get('project') } : {}),
+        ...(first.has('category') ? { category: first.get('category') } : {}),
+        ...(first.has('section') ? { section: first.get('section') } : {}),
+        ...(first.has('kind') ? { kind: first.get('kind') } : {}),
+      }) as View,
+  )
+  const [data, setData] = useState(first.get('data') ?? 'usual')
+  const [profile, setProfile] = useState((first.get('profile') ?? 'recommended') as Profile)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(
+    () => new Set(first.get('picked')?.split(',') ?? []),
+  )
+  const [detailId, setDetailId] = useState(first.get('detail'))
+  const [settings, setSettings] = useState<Settings>({
+    ...SETTINGS,
+    appearance: (first.get('theme') ?? 'system') as Settings['appearance'],
+    reduced_motion: first.has('still') ? true : null,
+  })
+  const [moveId, setMoveId] = useState(first.get('move') ?? 'none')
+  const [detailsOpen, setDetailsOpen] = useState(first.has('details'))
+  const [plan, setPlan] = useState<MovePlan | null>(
+    () => REVIEW_SCENES.find((scene) => scene.id === first.get('review'))?.plan ?? null,
+  )
+  const [removalId, setRemovalId] = useState(first.get('removal'))
+  const [scanId, setScanId] = useState(first.get('scan') ?? 'idle')
+  const [trayId, setTrayId] = useState(first.get('tray'))
+  const [note, setNote] = useState<Note | null>(() =>
+    first.has('note')
+      ? {
+          id: 1,
+          text: 'Moved 3 items to quarantine.',
+          tone: 'plain',
+          actions: [{ label: 'Undo', run: () => undefined }],
+        }
+      : null,
   )
 
-  // Ten updates a second is what the core sends at most; this sends a hundred,
-  // for six seconds, while watching how long each frame takes to arrive and
-  // whether the main thread ever stalls.
-  useEffect(() => {
-    if (!stream?.running) return
-    let frames = 0
-    let last = performance.now()
-    let worstGap = 0
-    let longTasks = 0
-    let raf = 0
-    // A 5 ms timer that should arrive every 5 ms. Any gap much longer than
-    // that is the main thread being busy — which is what "the window froze"
-    // means — and, unlike animation frames, it is not throttled when the pane
-    // is in the background.
-    let lastBeat = performance.now()
-    let worstBeat = 0
-    const beat = window.setInterval(() => {
-      const now = performance.now()
-      worstBeat = Math.max(worstBeat, now - lastBeat)
-      lastBeat = now
-    }, 5)
-    const observer =
-      typeof PerformanceObserver !== 'undefined'
-        ? new PerformanceObserver((list) => (longTasks += list.getEntries().length))
-        : null
-    try {
-      observer?.observe({ entryTypes: ['longtask'] })
-    } catch {
-      /* not supported here */
-    }
-    const tick = (now: number) => {
-      frames += 1
-      worstGap = Math.max(worstGap, now - last)
-      last = now
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    streamStart.current = performance.now()
-    let n = 0
-    const timer = window.setInterval(() => {
-      n += 1
-      setStreamed(n)
-      if (performance.now() - streamStart.current > 6000) {
-        window.clearInterval(timer)
-        window.clearInterval(beat)
-        cancelAnimationFrame(raf)
-        observer?.disconnect()
-        const seconds = (performance.now() - streamStart.current) / 1000
-        setStreamed(null)
-        setStream({
-          running: false,
-          result: `${n} updates in ${seconds.toFixed(1)}s · slowest 5 ms beat took ${worstBeat.toFixed(0)} ms · ${longTasks} long tasks · ${(frames / seconds).toFixed(0)} fps (throttled if the pane is hidden) · worst frame gap ${worstGap.toFixed(0)} ms`,
-        })
-      }
-    }, 10)
-    return () => {
-      window.clearInterval(timer)
-      window.clearInterval(beat)
-      cancelAnimationFrame(raf)
-      observer?.disconnect()
-    }
-  }, [stream?.running])
+  const findings = useMemo(() => DATA[data]!(), [data])
+  const scoped = useMemo(() => narrowed(findings, profile), [findings, profile])
+  const scan = SCAN_SCENES[scanId]!
+  const move = MOVE_SCENES.find((scene) => scene.id === moveId)!
 
   const store = useMemo<Store>(() => {
-    const noop = async () => {}
-    const ok = async () => true
+    const nothing = async () => undefined
+    const fine = async () => true
+    const everything = findings.groups.flatMap((group) => group.items)
+    const review = (ids: string[]) =>
+      setPlan(planFor(everything.filter((item) => ids.includes(item.id))))
+    const suggested = everything.filter((item) => item.assessment.eligibility === 'suggested')
     return {
-      view: navigation ?? scene.view,
-      go: (view) => {
-        // Narrowing the findings stays with whichever findings are on screen.
-        const match = view.name === 'findings' && scene.view.name === 'findings' ? null : SCENES.find((s) => s.view.name === view.name)
-        if (match) setSceneId(match.id)
-        setNavigation(view)
+      view,
+      go: (next) => {
+        setView(next)
         setDetailId(null)
       },
-      scan: {
-        status: 'idle',
-        scanId: null,
-        phase: { phase: 'preparing' },
-        progress: { files_seen: 0, bytes_seen: 0, candidates_found: 0, current_area: '' },
-        roots: [],
-        latest: null,
-        foundCount: 0,
-        heaviestBytes: 0,
-        summary: null,
-        error: null,
+      scanning: scan.status === 'running',
+      startScan: async () => {
+        setScanId('running')
+        if (data === 'first') setData('usual')
       },
-      rummage: async () => { setSceneId('floor'); setNavigation({ name: 'findings' }) },
-      cancel: noop,
-      findings: scene.findings,
-      refreshFindings: ok,
-      detail,
-      openDetail: (candidate: Candidate | null) => setDetailId(candidate?.id ?? null),
-      drawer: DRAWER,
-      refreshDrawer: ok,
+      cancelScan: async () => setScanId('idle'),
+      findings,
+      scoped,
+      refreshFindings: fine,
+      profile,
+      setProfile,
+      picked,
+      setPicked,
+      detail: everything.find((item) => item.id === detailId) ?? null,
+      openDetail: (candidate) => setDetailId(candidate?.id ?? null),
+      held: data === 'first' ? { ...HELD, items: [], held_bytes: 0, released_bytes: 0 } : HELD,
+      refreshHeld: fine,
+      drives:
+        data === 'first' || data === 'nothing'
+          ? DRIVES.map((drive) => ({ ...drive, totals: findings.totals, held: 0 }))
+          : DRIVES,
+      refreshDrives: fine,
+      sessions: data === 'first' ? [] : SESSIONS,
+      refreshSessions: fine,
       space: SPACE,
-      refreshSpace: ok,
-      settings: previewSettings,
+      refreshSpace: fine,
+      settings,
       updateSettings: async (next) => {
-        setPreviewSettings((current) => ({ ...current, ...(typeof next === 'function' ? next(current) : next) }))
+        setSettings((now) => ({ ...now, ...(typeof next === 'function' ? next(now) : next) }))
         return true
       },
       background: BACKGROUND_STATUS,
-      refreshBackground: noop,
-      pauseBackground: noop,
-      setLaunchAtLogin: noop,
-      note: null,
-      say: () => {},
-      dismissNote: () => {},
-      move: { snapshot: moveScene.snapshot, pending: moveScene.pending === true },
+      refreshBackground: nothing,
+      pauseBackground: nothing,
+      setLaunchAtLogin: nothing,
+      note,
+      say: (text, options) =>
+        setNote({ id: Date.now(), text, tone: options?.tone ?? 'plain', actions: options?.actions }),
+      dismissNote: () => setNote(null),
+      move: { snapshot: move.snapshot, pending: move.pending === true },
       moving:
-        moveScene.pending === true ||
-        (moveScene.snapshot !== null && !isTerminal(moveScene.snapshot.phase)),
-      cancelMove: noop,
+        move.pending === true || (move.snapshot !== null && !isTerminal(move.snapshot.phase)),
+      cancelMove: async () => setMoveId('cancelled'),
       dismissMove: async () => {
         setMoveId('none')
         setDetailsOpen(false)
       },
-      retryMove: noop,
-      reviewAgain: noop,
+      retryMove: nothing,
+      reviewAgain: nothing,
       moveDetailsOpen: detailsOpen,
       setMoveDetailsOpen: setDetailsOpen,
-      review: reviewPlan
-        ? { request: { kind: 'selection', ids: [] }, plan: reviewPlan }
-        : null,
-      confirmReview: async () => setReviewId(null),
-      closeReview: () => setReviewId(null),
+      review: plan ? { request: { kind: 'selection', ids: [] }, plan } : null,
+      confirmReview: async () => {
+        setPlan(null)
+        setPicked(new Set())
+      },
+      closeReview: () => setPlan(null),
       quitting: false,
-      quarantine: noop,
-      quarantineGroup: noop,
-      cleanRecommended: async () => setReviewId('recommended'),
-      quarantineMany: async () => setReviewId('recommended'),
-      keep: noop,
-      ignore: noop,
-      restore: ok,
-      removal,
+      quarantine: async (candidate) => review([candidate.id]),
+      quarantineGroup: async (candidate) => review([candidate.id]),
+      cleanRecommended: async () => review(suggested.map((item) => item.id)),
+      quarantineMany: async (ids) => review(ids),
+      keep: nothing,
+      ignore: nothing,
+      excludeProject: nothing,
+      restore: fine,
+      restoreSession: fine,
+      removal: REMOVAL_SCENES.find((scene) => scene.id === removalId)?.removal ?? null,
       askRemoval: async () => setRemovalId('removal'),
       confirmRemoval: async () => setRemovalId('removal-running'),
       closeRemoval: () => setRemovalId(null),
-      reveal: noop,
+      reveal: nothing,
     }
-  }, [scene, navigation, detail, previewSettings, moveScene, detailsOpen, reviewPlan, removal])
+  }, [view, scan, data, findings, scoped, profile, picked, detailId, settings, note, move,
+      detailsOpen, plan, removalId])
 
+  const tray = trayId ? TRAY_SCENES[trayId] : undefined
+  const focused = first.has('focus')
   return (
     <div className={`${styles.workbench} ${focused ? styles.focused : ''}`}>
-      {!focused && <aside className={styles.rail}>
-        <p className={styles.railTitle}>Scenes</p>
-        {SCENES.map((s) => (
-          <button
-            key={s.id}
-            className={styles.railItem}
-            aria-current={s.id === sceneId}
-            onClick={() => {
-              setSceneId(s.id)
-              setNavigation(null)
-              setDetailId(null)
-            }}
-          >
-            {s.label}
-          </button>
-        ))}
-
-        <p className={styles.railTitle}>Detail sheet</p>
-        {DETAILS.map((d) => (
-          <button
-            key={d.id}
-            className={styles.railItem}
-            aria-current={d.id === detailId}
-            onClick={() => setDetailId(detailId === d.id ? null : d.id)}
-          >
-            {d.label}
-          </button>
-        ))}
-
-        <p className={styles.railTitle}>Before a move</p>
-        {REVIEW_SCENES.map((r) => (
-          <button
-            key={r.id}
-            className={styles.railItem}
-            aria-current={r.id === reviewId}
-            onClick={() => setReviewId(reviewId === r.id ? null : r.id)}
-          >
-            {r.label}
-          </button>
-        ))}
-
-        <p className={styles.railTitle}>For good</p>
-        {REMOVAL_SCENES.map((r) => (
-          <button
-            key={r.id}
-            className={styles.railItem}
-            aria-current={r.id === removalId}
-            onClick={() => setRemovalId(removalId === r.id ? null : r.id)}
-          >
-            {r.label}
-          </button>
-        ))}
-
-        <p className={styles.railTitle}>The tray</p>
-        {BURROW_SCENES.map((b) => (
-          <button
-            key={b.id}
-            className={styles.railItem}
-            aria-current={b.id === burrowId}
-            onClick={() => setBurrowId(burrowId === b.id ? null : b.id)}
-          >
-            {b.label}
-          </button>
-        ))}
-
-        <p className={styles.railTitle}>A move</p>
-        {MOVE_SCENES.map((m) => (
-          <button
-            key={m.id}
-            className={styles.railItem}
-            aria-current={m.id === moveId}
-            onClick={() => {
-              setMoveId(m.id)
-              setDetailsOpen(false)
-            }}
-          >
-            {m.label}
-          </button>
-        ))}
-
-        <button
-          className={styles.railItem}
-          onClick={() => {
-            setMoveId('moving')
-            setStream({ running: true, result: '' })
-          }}
-        >
-          Stream 100 updates/s
-        </button>
-        <button
-          className={styles.railItem}
-          onClick={() => {
-            // Commit 500 updates one after another, synchronously, and time
-            // each. Unlike a timer this is not slowed by a hidden pane, so it
-            // says what one progress event costs the interface to show.
-            setMoveId('moving')
-            setTimeout(() => {
-              const times: number[] = []
-              for (let i = 1; i <= 500; i += 1) {
-                const t = performance.now()
-                flushSync(() => setStreamed(i))
-                times.push(performance.now() - t)
-              }
-              setStreamed(null)
-              times.sort((a, b) => a - b)
-              const total = times.reduce((a, b) => a + b, 0)
-              setStream({
-                running: false,
-                result: `500 commits: mean ${(total / 500).toFixed(2)} ms · p95 ${times[474]!.toFixed(2)} ms · worst ${times[499]!.toFixed(2)} ms`,
-              })
-            }, 50)
-          }}
-        >
-          Render cost ×500
-        </button>
-        {stream && (
-          <p className={styles.railTitle} data-testid="stream-result">
-            {stream.running ? 'running…' : stream.result}
+      {!focused && (
+        <aside className={styles.rail} aria-label="Workbench">
+          <Scenes title="Data" now={data} of={Object.keys(DATA)} onPick={setData} />
+          <Scenes title="Scan" now={scanId} of={Object.keys(SCAN_SCENES)} onPick={setScanId} />
+          <Scenes
+            title="Details"
+            now={detailId}
+            of={['b1', 'b2', 'g2', 'g3', 's1', 'h1', 'c1', 'o1']}
+            names={(id) => CANDIDATES.find((item) => item.id === id)?.display_name ?? id}
+            onPick={(id) => setDetailId(id === detailId ? null : id)}
+          />
+          <Scenes
+            title="Review"
+            now={REVIEW_SCENES.find((scene) => scene.plan === plan)?.id ?? null}
+            of={REVIEW_SCENES.map((scene) => scene.id)}
+            onPick={(id) => setPlan(REVIEW_SCENES.find((scene) => scene.id === id)!.plan)}
+          />
+          <Scenes
+            title="Removal"
+            now={removalId}
+            of={REMOVAL_SCENES.map((scene) => scene.id)}
+            onPick={setRemovalId}
+          />
+          <Scenes
+            title="Move"
+            now={moveId}
+            of={MOVE_SCENES.map((scene) => scene.id)}
+            onPick={setMoveId}
+          />
+          <Scenes
+            title="Tray"
+            now={trayId}
+            of={Object.keys(TRAY_SCENES)}
+            onPick={(id) => setTrayId(id === trayId ? null : id)}
+          />
+          <Scenes
+            title="Theme"
+            now={settings.appearance}
+            of={['system', 'light', 'dark']}
+            onPick={(appearance) =>
+              setSettings({ ...settings, appearance: appearance as Settings['appearance'] })
+            }
+          />
+          <p style={{ marginTop: 12 }}>
+            {findings.groups.length} groups, {Math.round(potential(findings.totals) / 1024 ** 3)} GB
           </p>
-        )}
-
-        <p className={styles.railTitle}>Theme</p>
-        <div className={styles.railRow}>
-          {(['system', 'light', 'dark'] as const).map((mode) => (
-            <button
-              key={mode}
-              className={styles.railChip}
-              aria-current={theme === mode}
-              onClick={() => setTheme(mode)}
-            >
-              {mode}
-            </button>
-          ))}
-        </div>
-      </aside>}
-
+        </aside>
+      )}
       <div className={styles.window}>
         <StoreContext.Provider value={store}>
-          {/* Static: there is no core behind the workbench. `?update=ready` and
-              friends pick a scene from the fixtures. */}
-          <UpdateProvider
-            live={false}
-            initial={UPDATE_SCENES[new URLSearchParams(window.location.search).get('update') ?? ''] ?? null}
-          >
-            <App />
-          </UpdateProvider>
+          <ScanContext.Provider value={scan}>
+            <UpdateProvider live={false} initial={UPDATE_SCENES[first.get('update') ?? ''] ?? null}>
+              <App />
+            </UpdateProvider>
+          </ScanContext.Provider>
         </StoreContext.Provider>
-        {burrowScene && (
-          <div
-            data-testid="burrow-frame"
-            style={{
-              position: 'absolute',
-              top: 12,
-              right: 12,
-              width: 300,
-              height: 372,
-              zIndex: 90,
-              borderRadius: 10,
-              overflow: 'hidden',
-              boxShadow: '0 12px 40px rgba(0,0,0,0.28)',
-            }}
-          >
-            <BurrowView
-              key={burrowScene.id}
-              status={burrowScene.status}
-              line={burrowLine(burrowScene.status, burrowScene.roll)}
-              reacting={false}
-              onAct={() => setBurrowId(null)}
-            />
+        {tray && (
+          <div className={styles.tray}>
+            <BurrowView status={tray} onAct={() => setTrayId(null)} />
           </div>
         )}
       </div>
     </div>
+  )
+}
+
+function Scenes({
+  title,
+  of,
+  now,
+  names = (id) => id,
+  onPick,
+}: {
+  title: string
+  of: string[]
+  now: string | null
+  names?: (id: string) => string
+  onPick: (id: string) => void
+}) {
+  return (
+    <section aria-label={`Workbench: ${title}`}>
+      <h2>{title}</h2>
+      {of.map((id) => (
+        <button key={id} type="button" aria-pressed={id === now} onClick={() => onPick(id)}>
+          {names(id)}
+        </button>
+      ))}
+    </section>
   )
 }

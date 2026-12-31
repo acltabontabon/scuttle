@@ -34,10 +34,12 @@ use super::events;
 use super::state::{AppState, Operation};
 use crate::evidence::EvidenceKind;
 use crate::model::{Category, CleanupCandidate, GroupMember, TargetKind};
+use crate::profiles::Profile;
 use crate::quarantine::contents::MoveObserver;
 use crate::quarantine::transfer::{Ctl, FailureKind, IssueGroup, IssueLog, Tally};
 use crate::safety::assess::{CautionKind, Eligibility};
 use crate::safety::Bidding;
+use crate::storage::sessions::{Action, Problem};
 use crate::storage::SnapshotState;
 use crate::{Result, ScuttleError};
 
@@ -63,6 +65,9 @@ pub enum MoveRequest {
         /// Cautions accepted for the whole batch, once each.
         #[serde(default)]
         acknowledged: Vec<CautionKind>,
+        /// The profile it was put together in, for the history.
+        #[serde(default)]
+        profile: Option<Profile>,
     },
     /// One finding a person opened and chose on its own. The only request
     /// that can move an application folder — still past its cautions and every
@@ -78,6 +83,13 @@ pub enum MoveRequest {
     Confident {
         #[serde(default)]
         category: Option<Category>,
+        /// Only what this profile covers.
+        #[serde(default)]
+        profile: Option<Profile>,
+        /// Only these, of what is suggested when it comes to it. For somebody
+        /// who agreed to a list: what turned up since is not on it.
+        #[serde(default)]
+        only: Option<Vec<String>>,
     },
     /// Every member of a group finding except the one to keep.
     Group {
@@ -93,6 +105,17 @@ pub enum MoveRequest {
         #[serde(default)]
         acknowledged: Vec<CautionKind>,
     },
+}
+
+impl MoveRequest {
+    fn profile(&self) -> Option<Profile> {
+        match self {
+            MoveRequest::Selection { profile, .. } | MoveRequest::Confident { profile, .. } => {
+                *profile
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Which member of a group to hold on to.
@@ -176,6 +199,8 @@ pub struct MoveReport {
     pub findings: Vec<FindingResult>,
     /// Something a person should be told that is not about one finding.
     pub notice: Option<String>,
+    /// Where this is in the history, and what to restore to undo all of it.
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -252,6 +277,7 @@ impl MoveReport {
             kept: None,
             findings: Vec::new(),
             notice: None,
+            session_id: None,
         }
     }
 }
@@ -491,7 +517,7 @@ where
             let mut report = MoveReport::empty(MovePhase::Failed);
             report.notice = Some(
                 "Scuttle stopped unexpectedly while moving. Anything that already moved is in \
-                 the Drawer; look there before trying again."
+                 quarantine; look there before trying again."
                     .into(),
             );
             report
@@ -798,6 +824,7 @@ fn resolve(
             ids,
             retry,
             acknowledged,
+            profile: _,
         } => {
             // The same finding twice is one decision, and one move.
             let mut unique: Vec<String> = Vec::with_capacity(ids.len());
@@ -818,7 +845,18 @@ fn resolve(
             let found = state.store().candidate(&id);
             add(&id, found, Bidding::UserSpecific, false, &acknowledged);
         }
-        MoveRequest::Confident { category } => {
+        MoveRequest::Confident {
+            category,
+            profile,
+            only,
+        } => {
+            let lens = match profile.map(|profile| state.lens(profile)).transpose() {
+                Ok(lens) => lens,
+                Err(error) => {
+                    results.push(result_for_error(None, "recommended", &error));
+                    return Vec::new();
+                }
+            };
             let candidates = state
                 .store()
                 .latest_scan()
@@ -829,6 +867,10 @@ fn resolve(
             for candidate in candidates {
                 if category.is_none_or(|wanted| candidate.category == wanted)
                     && candidate.assessment.eligibility == Eligibility::Suggested
+                    && lens.as_ref().is_none_or(|lens| lens.covers(&candidate))
+                    && only
+                        .as_ref()
+                        .is_none_or(|only| only.contains(&candidate.id))
                 {
                     let id = candidate.id.clone();
                     add(&id, Ok(candidate), Bidding::Scuttle, false, &[]);
@@ -911,8 +953,9 @@ fn included_in(candidate: &CleanupCandidate, parent: &str) -> FindingResult {
 }
 
 fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
+    let mut session = state.begin_session(Action::Quarantine, request.profile());
     let quarantine = match state.quarantine() {
-        Ok(quarantine) => quarantine,
+        Ok(quarantine) => quarantine.in_session(&session.id),
         Err(error) => {
             let mut report = MoveReport::empty(MovePhase::Failed);
             report.notice = Some(error.to_string());
@@ -1118,6 +1161,13 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
         MovePhase::Partial
     };
 
+    let session_id = (moved_files + skipped + failed > 0).then(|| session.id.clone());
+    if session_id.is_some() {
+        session.skipped = skipped;
+        session.failed = failed;
+        state.end_session(session, problems_of(&results));
+    }
+
     MoveReport {
         outcome,
         moved_files,
@@ -1129,7 +1179,27 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
         kept,
         findings: results,
         notice: None,
+        session_id,
     }
+}
+
+/// What did not go, and why, in the words the report uses.
+fn problems_of(results: &[FindingResult]) -> Vec<Problem> {
+    results
+        .iter()
+        .filter(|result| result.refusal.as_ref().is_none_or(|r| r.code != "included"))
+        .filter_map(|result| {
+            let message = match (&result.refusal, result.issues.first()) {
+                (Some(refusal), _) => refusal.message.clone(),
+                (None, Some(issue)) => issue.explanation.to_string(),
+                (None, None) => return None,
+            };
+            Some(Problem {
+                name: result.display_name.clone(),
+                message,
+            })
+        })
+        .collect()
 }
 
 fn is_cancelled(error: &ScuttleError) -> bool {
@@ -1610,7 +1680,10 @@ mod tests {
         let last = sink.0.lock().unwrap().last().cloned().unwrap();
         assert_eq!(last.phase, MovePhase::Failed);
         let notice = last.report.unwrap().notice.unwrap();
-        assert!(notice.contains("Drawer"), "it says where to look: {notice}");
+        assert!(
+            notice.contains("quarantine"),
+            "it says where to look: {notice}"
+        );
 
         assert_eq!(state.current_operation(), None, "the gate is released");
         assert_eq!(state.move_status().unwrap().phase, MovePhase::Failed);

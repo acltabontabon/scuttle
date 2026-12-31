@@ -509,3 +509,191 @@ fn no_finding_can_be_turned_against_something_that_matters() {
     assert_eq!(asked.refused[0].code, "refused");
     assert_eq!(differences(&before, &weeks.everything()), [""; 0]);
 }
+
+#[test]
+fn every_project_is_measured_once_and_says_what_it_is() {
+    let weeks = Weeks::new();
+    weeks.scan();
+    let findings = weeks.state.findings().unwrap();
+    let projects = &findings.projects;
+    let named = |name: &str| {
+        projects
+            .iter()
+            .find(|p| p.project.name == name)
+            .unwrap_or_else(|| panic!("{name} is missing"))
+    };
+
+    // A checkout inside a project is a project too, and says whose it is.
+    let game = named("silakbo");
+    let audio = named("fix-audio");
+    assert_eq!(audio.project.worktree_of, Some(game.project.path.clone()));
+    assert_eq!(audio.project.branch.as_deref(), Some("fix-audio"));
+    assert_eq!(game.project.branch.as_deref(), Some("main"));
+    assert_eq!(audio.project.agent.as_deref(), Some("Claude Code"));
+    assert_eq!(game.project.active, Some(true));
+    assert!(
+        game.project.stack.iter().any(|kind| kind == "Rust"),
+        "{:?}",
+        game.project.stack
+    );
+    // What a compiler made is output, however many crates of others are in it.
+    // Only what has to be downloaded again counts as installed packages.
+    assert!(game.project.generated > game.project.size / 2);
+    assert_eq!(game.project.dependencies, 0);
+    assert!(projects.iter().any(|p| p.project.dependencies > 0));
+    // Something without anything to clean up is still a project of theirs.
+    assert!(projects.iter().any(|p| p.totals.recommended.count == 0));
+
+    // Every figure can be checked against the disk, and nothing in a checkout
+    // is counted for the project around it.
+    let on_disk = |root: &Path, without: &[PathBuf]| -> u64 {
+        walkdir::WalkDir::new(root)
+            .into_iter()
+            .filter_entry(|e| !without.contains(&e.path().to_path_buf()))
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.metadata().unwrap().len())
+            .sum()
+    };
+    let inside: Vec<PathBuf> = projects
+        .iter()
+        .map(|p| p.project.path.clone())
+        .filter(|path| *path != game.project.path && path.starts_with(&game.project.path))
+        .collect();
+    assert_eq!(inside.len(), 2);
+    let expected = on_disk(&game.project.path, &inside);
+    // Files take up whole blocks.
+    assert!(
+        game.project.size.abs_diff(expected) < expected / 5,
+        "{} on disk, {} said",
+        expected,
+        game.project.size
+    );
+    for view in projects {
+        let p = &view.project;
+        assert!(p.generated + p.dependencies <= p.size, "{p:#?}");
+        assert!(view.totals.potential() <= p.size, "{view:#?}");
+    }
+
+    // An agent and a build are at work in one of them, and it says so.
+    let market = named("night-market");
+    assert!(market.project.busy_with.is_some() || market.project.open_in.is_some());
+}
+
+#[test]
+fn a_cleanup_is_one_entry_in_the_history_and_goes_back_as_one() {
+    use scuttle_core::commands::MoveRequest;
+    use scuttle_core::profiles::Profile;
+    use scuttle_core::storage::sessions::{Action, Source};
+
+    let weeks = Weeks::new();
+    let before = weeks.everything();
+    weeks.scan();
+    let through = weeks
+        .state
+        .findings_through(Some(Profile::Recommended))
+        .unwrap();
+    assert_eq!(listed(&through.results, Level::Recommended), RECOMMENDED);
+    assert_eq!(listed(&through.results, Level::Review), [""; 0]);
+    let game = |state: &AppState| {
+        let findings = state.findings().unwrap();
+        let view = findings
+            .projects
+            .iter()
+            .find(|p| p.project.name == "silakbo");
+        view.unwrap().project.size
+    };
+    let size = game(&weeks.state);
+
+    let report = weeks
+        .state
+        .move_and_wait(MoveRequest::Confident {
+            category: None,
+            profile: Some(Profile::Developer),
+            only: None,
+        })
+        .unwrap();
+    assert!(
+        game(&weeks.state) < size,
+        "it is smaller without waiting for a scan"
+    );
+    let store = weeks.state.store();
+    let sessions = store.sessions(10).unwrap();
+    assert_eq!(sessions.len(), 1);
+    let cleanup = &sessions[0];
+    assert_eq!(Some(&cleanup.id), report.session_id.as_ref());
+    assert_eq!(cleanup.action, Action::Quarantine);
+    assert_eq!(cleanup.source, Source::App);
+    assert_eq!(cleanup.profile, Some(Profile::Developer));
+    assert_eq!(cleanup.items as usize, RECOMMENDED.len());
+    assert_eq!(cleanup.restorable, cleanup.items);
+    assert_eq!(cleanup.bytes, report.moved_bytes);
+    assert!(cleanup.projects.contains(&"silakbo".to_string()));
+
+    let ids = store.held_of_session(&cleanup.id).unwrap();
+    assert_eq!(ids.len(), RECOMMENDED.len());
+    for back in weeks.state.restore(&ids).unwrap() {
+        assert!(back.outcome.is_some(), "{:?}", back.refusal);
+    }
+    assert_eq!(differences(&before, &weeks.everything()), [""; 0]);
+    let sessions = store.sessions(10).unwrap();
+    assert_eq!(sessions.len(), 2);
+    let kinds: Vec<Action> = sessions.iter().map(|s| s.action).collect();
+    assert!(kinds.contains(&Action::Restore));
+    assert!(sessions.iter().all(|s| s.restorable == 0));
+}
+
+#[test]
+fn a_project_that_was_excluded_is_neither_listed_nor_cleaned_up() {
+    let weeks = Weeks::new();
+    weeks.scan();
+    let findings = weeks.state.findings().unwrap();
+    let web = findings
+        .projects
+        .iter()
+        .find(|p| p.project.name == "larawan")
+        .unwrap();
+    weeks.state.exclude_project(&web.project.id).unwrap();
+
+    let gone = |findings: scuttle_core::commands::Findings| {
+        !findings
+            .projects
+            .iter()
+            .any(|p| p.project.name == "larawan")
+            && !findings.results.groups.iter().any(|g| g.title == "larawan")
+    };
+    assert!(gone(weeks.state.findings().unwrap()));
+    weeks.scan();
+    assert!(gone(weeks.state.findings().unwrap()));
+}
+
+/// The application is open while somebody types a command, or the other way
+/// round. One of them waits.
+#[test]
+fn two_scuttles_never_change_files_at_the_same_time() {
+    use scuttle_core::commands::Operation;
+    use scuttle_core::ScuttleError;
+
+    let weeks = Weeks::new();
+    weeks.scan();
+    let terminal = AppState::new(weeks.state.platform())
+        .unwrap()
+        .from_a_terminal();
+    let busy = weeks.state.begin_operation(Operation::Organize).unwrap();
+    let Err(ScuttleError::Busy(why)) = terminal.move_and_wait(sweep(None)) else {
+        panic!("the other one is at it");
+    };
+    assert!(why.contains("another window or terminal"), "{why}");
+    drop(busy);
+
+    let version = weeks.state.store().data_version().unwrap();
+    let done = terminal.move_and_wait(sweep(None)).unwrap();
+    assert!(done.moved_files > 0);
+    // And the window can tell that its list is out of date.
+    assert_ne!(weeks.state.store().data_version().unwrap(), version);
+    let sessions = weeks.state.store().sessions(10).unwrap();
+    assert_eq!(
+        sessions[0].source,
+        scuttle_core::storage::sessions::Source::Cli
+    );
+}

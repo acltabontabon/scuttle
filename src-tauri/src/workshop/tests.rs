@@ -1114,7 +1114,10 @@ fn a_framework_cache_goes_with_its_framework_and_a_lookalike_does_not() {
     w.file("Code/site/.next/build-manifest.json", 40, "{}");
     w.piece("Code/site/.next/server/app.js", 40);
     let found = w.scan();
-    assert!(suggested(get(&found, "Next.js build")));
+    let build = get(&found, "Next.js build");
+    assert!(suggested(build));
+    let origin = build.details.origin.as_ref().unwrap();
+    assert_eq!(origin.detail.as_deref(), Some("Next.js project"));
 
     web(&w, "Code/site", 0, "{\"name\":\"not a Next.js project\"}");
     assert!(w.scan().is_empty());

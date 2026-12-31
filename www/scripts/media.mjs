@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The demo media lives in docs/media, where the README and the release notes
-// already point at it. The site uses the same files rather than a second copy
+// The screenshots live in docs/media, where the README and the release notes
+// already point at them. The site uses the same files rather than a second copy
 // that can fall out of date, so they are brought in at build time instead of
 // being committed twice.
 
@@ -19,7 +19,7 @@ rmSync(to, { recursive: true, force: true });
 mkdirSync(to, { recursive: true });
 
 if (!existsSync(from)) {
-  console.warn('No docs/media yet — the site will fall back to its drawn illustrations.');
+  console.warn('No docs/media: the page will have no screenshots. See scripts/screenshots.mjs.');
   process.exit(0);
 }
 

@@ -1,11 +1,8 @@
 import { defineConfig } from 'vite';
 
-// `base` stays relative so one build works wherever it is served from: at
-// http://localhost:4173/ while it is being written, and at
-// https://acltabontabon.com/scuttle/ once GitHub Pages has it. The apex
-// belongs to the acltabontabon.github.io repository and cascades to every
-// project site, so the /scuttle/ prefix comes from the repository name and
-// is never written down anywhere here.
+// `base` stays relative so one build works wherever it is served from: at the
+// root of https://scuttle.aclt.dev, under /scuttle/ where GitHub Pages puts a
+// project without a domain of its own, and on localhost.
 export default defineConfig({
   base: './',
   build: {

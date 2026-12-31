@@ -17,7 +17,7 @@ export function shapeLine(item: PlannedItem): string {
     case 'folder':
       if (item.contains === null) return 'A whole folder, with everything in it.'
       if (item.contains === 0) return 'A whole folder, which is empty.'
-      return `A whole folder, with ${count(item.contains, 'thing')} in it.`
+      return `A whole folder, with ${count(item.contains, 'entry', 'entries')} in it.`
     case 'files_inside':
       return 'The files Scuttle reviewed inside this folder. The folder itself stays.'
     case 'pieces':
@@ -63,40 +63,40 @@ export function confirmLabel(plan: MovePlan): string {
   if (ready.length === 1 && ready[0]!.impact === 'application_install') {
     return 'Move this application folder'
   }
-  if (ready.length === 1) return 'Move it to the Drawer'
-  return `Move ${ready.length} to the Drawer`
+  if (ready.length === 1) return 'Move to quarantine'
+  return `Move ${ready.length} to quarantine`
 }
 
-/** How getting it back works, and whether the Drawer will ever let go of it. */
+/** How getting it back works, and whether it is ever removed without being asked for. */
 export function restoreLines(plan: MovePlan): string[] {
   const ready = plan.items.filter((i) => i.status === 'ready')
   const lines = [
-    'Nothing is deleted, so nothing is freed yet. It goes on taking up space until you remove it ' +
-      'from the Drawer for good.',
-    'Until then you can put anything back where it was. If something new is there by then, ' +
-      'Scuttle puts it beside it as “(restored)” and never overwrites.',
+    'Nothing is deleted, so nothing is freed yet. It goes on taking up space until it is removed ' +
+      'from quarantine permanently.',
+    'Until then all of it can be restored to where it was. If something new is there by then, ' +
+      'Scuttle restores beside it, named “(restored)”, and never overwrites.',
   ]
   const kept = ready.filter((i) => i.kept_until_removed).length
   const expiring = ready.length - kept
   if (kept > 0 && expiring === 0) {
     lines.push(
       kept === 1
-        ? 'It stays in the Drawer until you remove it. It never expires by itself.'
-        : 'They stay in the Drawer until you remove them. They never expire by themselves.',
+        ? 'It stays in quarantine until you remove it. It never expires by itself.'
+        : 'They stay in quarantine until you remove them. They never expire by themselves.',
     )
   } else if (kept === 0 && expiring > 0) {
     const [what, them] = expiring === 1 ? ['It', 'it'] : ['All of them', 'them']
     lines.push(
-      `${what} can be rebuilt or fetched again, so the Drawer lets ${them} go after ` +
+      `${what} can be rebuilt or fetched again, so Scuttle removes ${them} permanently after ` +
         `${plan.retention_days} days unless you restore ${them} first.`,
     )
   } else if (kept > 0) {
     const stay = kept === 1 ? 'One item stays' : `${count(kept, 'item')} stay`
     const go =
       expiring === 1
-        ? 'The one that can be rebuilt or fetched again leaves'
-        : `The ${count(expiring, 'item')} that can be rebuilt or fetched again leave`
-    lines.push(`${stay} until you remove ${kept === 1 ? 'it' : 'them'}. ${go} the Drawer after ${plan.retention_days} days.`)
+        ? 'The one that can be rebuilt or fetched again is removed permanently'
+        : `The ${count(expiring, 'item')} that can be rebuilt or fetched again are removed permanently`
+    lines.push(`${stay} until you remove ${kept === 1 ? 'it' : 'them'}. ${go} after ${plan.retention_days} days.`)
   }
   if (ready.some((i) => i.impact === 'application_install')) {
     lines.push(

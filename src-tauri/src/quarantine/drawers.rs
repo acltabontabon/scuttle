@@ -22,8 +22,8 @@ use crate::Result;
 pub const FOLDER: &str = ".scuttle-drawer";
 
 const NOTE_NAME: &str = "About this folder.txt";
-const NOTE: &str = "Scuttle keeps things here that you moved to its Drawer from this drive.\n\
-    Open Scuttle to put them back, or to remove them for good.\n\
+const NOTE: &str = "Scuttle keeps items here that you moved to quarantine from this drive.\n\
+    Open Scuttle to restore them, or to remove them permanently.\n\
     Deleting this folder deletes them.\n";
 
 impl Quarantine {
@@ -32,7 +32,9 @@ impl Quarantine {
         let mut all = vec![self.root.clone()];
         match self.store.drawers() {
             Ok(others) => all.extend(others),
-            Err(error) => tracing::warn!(%error, "could not read which other Drawers there are"),
+            Err(error) => {
+                tracing::warn!(%error, "could not read which other quarantine folders there are")
+            }
         }
         all
     }

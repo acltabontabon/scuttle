@@ -10,19 +10,19 @@ describe('release notes', () => {
   });
 
   it('pins all installer links, media and guides to the same version', () => {
-    const body = releaseBody('0.1.1', 'Release notes', { media: 'demo.gif' });
+    const body = releaseBody('0.1.1', 'Release notes', { media: 'developer-light.webp' });
     for (const file of ['macos-apple-silicon.dmg', 'macos-intel.dmg', 'windows-x64-setup.exe']) {
       expect(body).toContain(`/releases/download/v0.1.1/Scuttle-0.1.1-${file}`);
     }
-    expect(body).toContain('/v0.1.1/docs/media/demo.gif');
+    expect(body).toContain('/v0.1.1/docs/media/developer-light.webp');
     expect(body).toContain('/blob/v0.1.1/README.md');
     expect(body).not.toContain('/blob/main/');
     expect(releaseBody('0.1.1', 'Release notes')).not.toContain('/docs/media/');
   });
 
-  it('retains important installation and drawer information in the polished page', () => {
+  it('retains important installation and quarantine information in the polished page', () => {
     const body = releaseBody('0.1.1', 'Release notes');
-    for (const text of ['Open Anyway', 'Run anyway', '**damaged**', 'without an Apple Developer ID or notarization', 'does not free space', 'Emptying the drawer is permanent', 'may expire']) {
+    for (const text of ['Open Anyway', 'Run anyway', '**damaged**', 'without an Apple Developer ID or notarization', 'does not free space', 'Removing something from quarantine is permanent', 'may expire']) {
       expect(body).toContain(text);
     }
   });

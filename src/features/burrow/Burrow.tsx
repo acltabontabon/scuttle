@@ -2,10 +2,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useRef, useState, type Ref } from 'react'
 
-import { bytes } from '@/lib/format'
-import { Scuttle } from '@/visuals/Scuttle'
+import { Button } from '@/components/ui'
+import { bytes, count } from '@/lib/format'
+import { Mark } from '@/visuals/Mark'
 
-import { burrowLine, lastLook, type BurrowStatus } from './phrasing'
+import { lastScan, statusLine, type BurrowStatus } from './phrasing'
+
 import styles from './Burrow.module.css'
 
 export type Action = 'open' | 'drawer' | 'rummage' | 'settings' | 'quit' | 'close'
@@ -15,42 +17,24 @@ function act(action: Action) {
   void invoke('burrow_act', { action }).catch(() => undefined)
 }
 
-/** How long the little peek lasts. Once per opening, never on a loop. */
-const REACTION_MS = 700
-
 /**
- * Scuttle's burrow: what the tray icon opens.
- *
- * It shows where things stand and offers the ways onward. Opening it starts
- * nothing — every button hands over to the main window or quits, and none of
- * them moves a file. Scuttle peeks up once when it opens (unless motion is
- * reduced or Scuttle is set to be quiet) and then holds still.
+ * The panel behind the tray icon: where things stand, and the ways onward.
+ * Opening it starts nothing. Every button hands over to the window or quits.
  */
 export function Burrow() {
   const [status, setStatus] = useState<BurrowStatus | null>(null)
-  const [line, setLine] = useState('')
-  const [reacting, setReacting] = useState(false)
+  const [failed, setFailed] = useState(false)
   const firstButton = useRef<HTMLButtonElement>(null)
-  const timer = useRef<number | null>(null)
 
   const refresh = useCallback(async () => {
     try {
       const next = await invoke<BurrowStatus>('burrow_status')
       setStatus(next)
-      setLine(burrowLine(next, Math.random()))
+      setFailed(false)
       applyLook(next)
-      const still =
-        next.personality === 'quiet' ||
-        next.reduced_motion === true ||
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      if (!still) {
-        setReacting(true)
-        if (timer.current) window.clearTimeout(timer.current)
-        timer.current = window.setTimeout(() => setReacting(false), REACTION_MS)
-      }
     } catch {
       setStatus(null)
-      setLine('Scuttle could not check just now. The main window has the details.')
+      setFailed(true)
     }
     firstButton.current?.focus()
   }, [])
@@ -58,9 +42,8 @@ export function Burrow() {
   useEffect(() => {
     let off: (() => void) | undefined
     let stopped = false
-    // Refresh from the event handler rather than the effect body: the burrow
-    // is shown and hidden, not recreated, so opening is what asks.
-    listen('scuttle://burrow-opened', () => void refresh()).then((unlisten) => {
+    // It is shown and hidden, not made anew, so opening it is what asks.
+    void listen('scuttle://burrow-opened', () => void refresh()).then((unlisten) => {
       if (stopped) unlisten()
       else off = unlisten
     })
@@ -69,7 +52,6 @@ export function Burrow() {
       stopped = true
       off?.()
       window.clearTimeout(first)
-      if (timer.current) window.clearTimeout(timer.current)
     }
   }, [refresh])
 
@@ -81,91 +63,91 @@ export function Burrow() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  return (
-    <BurrowView status={status} line={line} reacting={reacting} onAct={act} firstButton={firstButton} />
-  )
+  return <BurrowView status={status} failed={failed} onAct={act} firstButton={firstButton} />
 }
 
-/**
- * What the burrow shows, given the facts. Kept apart from the part that talks
- * to the core so the design workbench can show every state of it.
- */
+/** What it shows, given the facts; the workbench shows every state of it. */
 export function BurrowView({
   status,
-  line,
-  reacting,
+  failed = false,
   onAct,
   firstButton,
 }: {
   status: BurrowStatus | null
-  line: string
-  reacting: boolean
+  failed?: boolean
   onAct: (action: Action) => void
   firstButton?: Ref<HTMLButtonElement>
 }) {
   const busy = status?.busy ?? null
+  const figure = status && status.suggested > 0 && !busy && status.needs_attention === 0
 
   return (
-    <main className={styles.burrow} aria-label="Scuttle's burrow">
-      <header className={styles.head}>
-        <div className={styles.creature} data-reacting={reacting || undefined} aria-hidden="true">
-          <Scuttle mood={reacting ? 'found' : 'idle'} size={64} className={reacting ? undefined : styles.holdStill} />
-        </div>
+    <main className={styles.panel} aria-label="Scuttle">
+      <div className={styles.head}>
+        <Mark size={16} />
+        Scuttle
+      </div>
+      <div>
+        {figure && <p className={styles.figure}>{bytes(status.suggested_bytes)}</p>}
         <p className={styles.line} role="status">
-          {line}
+          {status
+            ? statusLine(status)
+            : failed
+              ? 'Scuttle could not read its own data. Open it for details.'
+              : 'Loading…'}
         </p>
-      </header>
+      </div>
 
-      <dl className={styles.facts}>
-        <dt>Last look</dt>
-        <dd>{status ? lastLook(status) : '—'}</dd>
-        {status?.has_looked && (
-          <>
-            <dt>Worth a look</dt>
-            <dd>
-              {status.found}
-              {status.suggested > 0 && ` · ${status.suggested} suggested`}
-            </dd>
-          </>
-        )}
-        <dt>In the Drawer</dt>
-        <dd>
-          {status && status.drawer_items > 0
-            ? `${status.drawer_items} · ${bytes(status.drawer_bytes)}`
-            : 'Nothing'}
-        </dd>
-        {busy && (
-          <>
-            <dt>Right now</dt>
-            <dd>{busy}</dd>
-          </>
-        )}
-      </dl>
+      {status && (
+        <dl className={styles.facts}>
+          <dt>Last scan</dt>
+          <dd>{lastScan(status)}</dd>
+          {status.has_looked && (
+            <>
+              <dt>Findings</dt>
+              <dd>
+                {status.found.toLocaleString('en-US')}
+                {status.suggested > 0 && `, ${status.suggested.toLocaleString('en-US')} recommended`}
+              </dd>
+            </>
+          )}
+          <dt>In quarantine</dt>
+          <dd>
+            {status.drawer_items > 0
+              ? `${count(status.drawer_items, 'item')}, ${bytes(status.drawer_bytes)}`
+              : 'Nothing'}
+          </dd>
+        </dl>
+      )}
 
-      <nav className={styles.actions}>
-        <button ref={firstButton} className={styles.primary} onClick={() => onAct('open')}>
+      <div className={styles.actions}>
+        <Button ref={firstButton ?? null} kind="primary" onClick={() => onAct('open')}>
           Open Scuttle
-        </button>
-        <div className={styles.row}>
-          <button onClick={() => onAct('drawer')}>View the Drawer</button>
-          <button
-            onClick={() => onAct('rummage')}
+        </Button>
+        <div>
+          <Button
             disabled={busy !== null}
-            title={busy ? `Scuttle is ${busy}.` : 'Opens Scuttle and starts looking. Nothing moves.'}
+            title={busy ? `Scuttle is ${busy}.` : 'Opens Scuttle and starts a scan'}
+            onClick={() => onAct('rummage')}
           >
-            Rummage now
-          </button>
+            Scan
+          </Button>
+          <Button onClick={() => onAct('drawer')}>Quarantine</Button>
         </div>
-        <div className={styles.row}>
-          <button onClick={() => onAct('settings')}>Settings</button>
-          <button onClick={() => onAct('quit')}>Quit Scuttle</button>
+        <div>
+          <Button kind="plain" onClick={() => onAct('settings')}>
+            Settings
+          </Button>
+          <Button kind="plain" onClick={() => onAct('quit')}>
+            Quit
+          </Button>
         </div>
-      </nav>
+      </div>
     </main>
   )
 }
 
-/** Match the main window's theme and motion settings. */
+/** The same theme and motion as the window. */
 function applyLook(status: BurrowStatus) {
   const root = document.documentElement
   if (status.appearance === 'light' || status.appearance === 'dark') {

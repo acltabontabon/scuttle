@@ -733,7 +733,7 @@ impl Quarantine {
         if report.orphan_cells > 0 {
             tracing::warn!(
                 count = report.orphan_cells,
-                "the drawer holds folders that no record owns; left untouched"
+                "quarantine holds folders that no record owns; left untouched"
             );
         }
         Ok(report)

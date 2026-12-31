@@ -1,26 +1,26 @@
 #!/usr/bin/env node
-// Builds the pretend home directory the demo recording rummages through.
+// Builds a pretend home directory for trying Scuttle on, by hand or in a demo.
 //
 // Every name in here is invented and every byte is generated. Nothing is
 // copied from, linked to, or derived from the machine running this — the tree
 // is written from scratch under one directory you pass in, and Scuttle is then
-// pointed at that directory by setting HOME, so its scan roots, its database
-// and its drawer all live inside it. The application in the recording cannot
-// reach a real file because it has never been told where one is.
+// pointed at that directory by setting HOME, so its scan locations, its
+// database and its quarantine all live inside it.
 //
 //   node scripts/demo/fixtures.mjs <directory>
+//   HOME=<directory> src-tauri/target/debug/scuttle scan --path <directory>/Code
 //
-// It is shaped and sized like a machine somebody actually uses: a few hundred
-// thousand files, installers that are tens of megabytes because installers
-// are, screenshots the size a Retina capture really is, and a leftover cache
-// with the thousands of small blobs a real one has. That costs about a minute
-// and a couple of gigabytes of temporary space, and it buys two things — a
-// rummage you can watch happen, and numbers on screen that are worth
-// believing, because they were measured rather than written.
+// Without --path a scan also looks at what is shared by every home folder: the
+// top of other built-in drives and the system's temporary folder.
+//
+// It is shaped and sized like a machine somebody actually uses, so the numbers
+// on screen are measured rather than written. That costs about a minute and a
+// couple of gigabytes of temporary space.
 //
 //   SCUTTLE_DEMO_BULK=50000   fewer blobs, a faster and less convincing scan
 
-import { mkdirSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { lutimesSync, mkdirSync, readdirSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 const KB = 1024;
@@ -71,6 +71,38 @@ function file(relative, { size = 4 * KB, days = 30, seed = 1, content = null } =
   count += 1;
 }
 
+/**
+ * A real repository around what is there, last touched so many days ago. It
+ * knows nothing of whoever runs this: no name, no settings, no signing key.
+ */
+function git(cwd, days, ...args) {
+  const when = `@${Math.round(Date.now() / 1000 - days * DAY)} +0000`;
+  execFileSync('git', ['-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], {
+    cwd: join(home, cwd),
+    stdio: 'ignore',
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Sam', GIT_AUTHOR_EMAIL: 'sam@example.com', GIT_AUTHOR_DATE: when,
+      GIT_COMMITTER_NAME: 'Sam', GIT_COMMITTER_EMAIL: 'sam@example.com', GIT_COMMITTER_DATE: when,
+    },
+  });
+}
+function repository(project, days) {
+  git(project, days, 'init');
+  git(project, days, 'add', '-A');
+  git(project, days, 'commit', '-m', 'Begin');
+  age(join(home, project, '.git'), days);
+}
+function age(path, days) {
+  const when = Date.now() / 1000 - days * DAY;
+  for (const entry of readdirSync(path, { withFileTypes: true, recursive: true })) {
+    lutimesSync(join(entry.parentPath, entry.name), when, when);
+  }
+  lutimesSync(path, when, when);
+}
+
 // --- A cache with as many blobs as a real one --------------------------------
 // The file count is what makes a scan take time, and a scan you cannot watch
 // happen is a scan the demo cannot show. These sit inside a leftover folder
@@ -101,6 +133,7 @@ const BULK = Number(process.env.SCUTTLE_DEMO_BULK ?? 300_000);
   text('Cargo.toml', 1, '[package]\nname = "harbour-lights"\nversion = "0.4.0"\nedition = "2024"\n\n[dependencies]\nbevy = "0.19"\n');
   text('Cargo.lock', 9, 'version = 4\n\n[[package]]\nname = "bevy"\nversion = "0.19.0"\n');
   text('src/main.rs', 0, 'fn main() {}\n');
+  text('.gitignore', 204, '/target\n/.claude/worktrees\n');
   text('target/CACHEDIR.TAG', 204, 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n');
   text('target/.rustc_info.json', 0, '{}');
   const unit = (profile, name, hash, rustc, days, size) => {
@@ -117,6 +150,22 @@ const BULK = Number(process.env.SCUTTLE_DEMO_BULK ?? 300_000);
     unit('debug', name, `10000000000000${id}`, 1191, n === 6 ? 0 : 31, (30 - n) * MB);
     unit('release', name, `20000000000000${id}`, 1184, 163, (18 - n) * MB);
   });
+  repository(project, 1);
+
+  // A checkout a coding agent made for one task, with a build of its own.
+  const tree = '.claude/worktrees/fix-fog';
+  git(project, 38, 'worktree', 'add', '-b', 'fix-fog', tree);
+  const cargo = (relative, content) => text(`${tree}/${relative}`, 38, content);
+  cargo('target/CACHEDIR.TAG', 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n');
+  cargo('target/.rustc_info.json', '{}');
+  cargo('target/debug/.cargo-build-lock', '');
+  crates.forEach((name, n) => {
+    const at = `${tree}/target/debug/build/${name}/30000000000000${String(n).padStart(2, '0')}`;
+    text(`${at}/fingerprint/lib-${name}.json`, 38, JSON.stringify({ rustc: 1191, features: '[]' }));
+    file(`${project}/${at}/out/lib${name}.rlib`, { size: (24 - n) * MB, days: 38, seed: `tree-${n}` });
+  });
+  age(join(home, project, tree), 38);
+  age(join(home, project, '.git/worktrees/fix-fog'), 38);
 }
 
 // --- A site nobody has opened since the summer -------------------------------
@@ -129,6 +178,8 @@ const BULK = Number(process.env.SCUTTLE_DEMO_BULK ?? 300_000);
   for (let n = 0; n < 6; n += 1) {
     file(`${project}/.next/cache/webpack/client-production/${n}.pack`, { size: 13 * MB, days: 171, seed: `pack-${n}` });
   }
+  file(`${project}/.gitignore`, { days: 171, content: '.next\nnode_modules\n' });
+  repository(project, 171);
 }
 
 // --- Software that is no longer installed ------------------------------------
@@ -194,7 +245,7 @@ file('Downloads/archive/quarterly-brief.pdf', { days: 377, content: brief });
 file('Desktop/quarterly-brief (final).pdf', { days: 61, content: brief });
 
 // --- And a tidy corner, so the demo is not all findings ----------------------
-// A rummage that flagged everything would be a rummage worth distrusting.
+// A scan that flagged everything would be a scan worth distrusting.
 // These sit in folders Scuttle does look at, and it leaves every one alone.
 file('Downloads/harbour-survey-2026.pdf', { size: 2 * MB, days: 6, seed: 'survey' });
 file('Downloads/mooring-agreement.pdf', { size: 740 * KB, days: 11, seed: 'mooring' });

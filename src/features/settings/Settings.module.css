@@ -1,380 +1,234 @@
-.room {
-  height: 100%;
-  overflow-y: auto;
-  padding: var(--gap) var(--room) var(--step);
-}
-
-/*
- * Two columns.
- *
- * Six groups stacked in a single 640px measure ran to roughly twice the
- * height of the window, on a canvas with well over a thousand pixels of width
- * going spare. Multi-column keeps each group whole — `break-inside` below —
- * and lets the settings be read without scrolling for them.
- */
-/*
- * Two real columns, not a `columns: 2` flow.
- *
- * Multi-column decides the order for you and walks the keyboard down one
- * column and back up the next; these are two explicit columns, so scanning
- * and file handling sit together on the left and preferences and tools on
- * the right, in the order they are read.
- */
-.inner {
-  max-width: 1080px;
-  margin: 0 auto;
-}
-
-.masthead {
+.layout {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--close) var(--step);
-  padding-bottom: var(--close);
-  margin-bottom: var(--gap);
-  border-bottom: var(--hair) solid var(--rule);
+  flex: 1;
+  min-height: 0;
 }
-
-.title {
-  font-family: var(--serif);
-  font-size: var(--type-loud);
-  font-weight: 400;
-}
-
-/*
- * There is no save button because there is nothing to save: every change is
- * written through immediately. Saying so once, quietly, is the whole of it —
- * and the same line carries a failure when one happens.
- */
-.autosave {
-  font-size: var(--type-small);
-  color: var(--ink-faint);
-}
-
-.columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-  align-items: start;
-  gap: var(--step) var(--air);
-}
-
-.column {
+.sections {
   display: flex;
   flex-direction: column;
-  gap: var(--step);
-  min-width: 0;
-}
-
-.group {
-  break-inside: auto;
-  margin-bottom: 0;
-}
-
-.groupNote {
-  font-size: var(--type-whisper);
-  color: var(--ink-faint);
-  margin-top: calc(var(--tight) * -1);
-  margin-bottom: var(--close);
-}
-
-.groupTitle {
-  font-size: var(--type-whisper);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
-  padding-bottom: var(--snug);
-  border-bottom: var(--hair) solid var(--rule);
-  margin-bottom: var(--step);
-}
-
-.row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: start;
-  gap: var(--step);
-  padding: var(--close) 0;
-}
-
-.rowText {
-  min-width: 0;
-}
-
-.rowLabel {
-  font-size: var(--type-read);
-  color: var(--ink);
-}
-
-.rowHint {
-  margin-top: 2px;
-  font-size: var(--type-small);
-  color: var(--ink-soft);
-  line-height: var(--leading-normal);
-}
-
-/* ---- a switch that looks handmade rather than shipped with a framework --- */
-.switch {
+  gap: 1px;
+  width: 148px;
+  padding: var(--s4) var(--s2) var(--s4) var(--s3);
   flex: none;
-  width: 42px;
-  height: 24px;
-  padding: 3px;
-  border-radius: 99px;
-  background: var(--hollow);
-  border: var(--hair) solid var(--ink-ghost);
-  transition: background var(--normal) var(--ease), border-color var(--normal) var(--ease);
+  border-right: 1px solid var(--line);
 }
-
-.switch[aria-checked='true'] {
-  background: var(--moss);
-  border-color: var(--moss);
+.sections button {
+  height: 28px;
+  padding: 0 var(--s2);
+  border-radius: var(--r);
+  color: var(--text-2);
 }
-
-.knob {
-  display: block;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--paper-raised);
-  box-shadow: var(--lift-resting);
-  transition: transform var(--normal) var(--settle);
+.sections button:hover {
+  background: var(--hover);
+  color: var(--text);
 }
-
-.switch[aria-checked='true'] .knob {
-  transform: translateX(18px);
+.sections button[aria-current] {
+  background: var(--pressed);
+  color: var(--text);
+  font-weight: 500;
 }
-
-/*
- * A setting waiting on the one above it. Dimmed rather than hidden, so the
- * shape of the decision stays legible and nothing appears out of nowhere when
- * the parent is switched on. The label keeps full contrast — it is the reason
- * the row is there — and only the control reads as unavailable.
- */
-.row[data-disabled] .switch {
-  opacity: 0.4;
-  cursor: not-allowed;
+.pane {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
 }
-
-.row[data-disabled] .rowLabel {
-  color: var(--ink-soft);
-}
-
-/*
- * What the system refused. Not an error — nothing has gone wrong with anyone's
- * files — so it takes the quiet clay rather than anything louder, and sits
- * under the row it explains.
- */
-.trouble {
-  margin: 0 0 var(--close);
-  padding: var(--snug) var(--close);
-  border-radius: var(--round);
-  background: var(--clay-soft);
-  /* See the note on `.caveat`: clay ink on clay-soft is 3.94:1 in the light
-     palette. The colour carries the meaning; the ink stays readable. */
-  color: var(--ink);
-  border-left: 3px solid var(--clay);
-  font-size: var(--type-small);
-  line-height: var(--leading-normal);
-}
-
-/* ---- segmented choice ---------------------------------------------------- */
-.choices {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--hollow);
-  border-radius: var(--round);
-}
-
-.choice {
-  padding: 5px var(--close);
-  font-size: var(--type-small);
-  border-radius: var(--round-tight);
-  color: var(--ink-soft);
-  transition: background var(--quick) var(--ease), color var(--quick) var(--ease);
-}
-
-.choice[aria-pressed='true'] {
-  background: var(--paper-raised);
-  color: var(--ink);
-  box-shadow: var(--lift-resting);
-}
-
-/* ---- scan locations ------------------------------------------------------ */
-.places {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-/*
- * The folder name leads; the path sits underneath.
- *
- * Side by side, a path like ".../Application Support/Steam/steamapps" took
- * the width the label needed and wrapped "Application support" onto two lines.
- * Stacked, the label always has the full row and the path can be elided
- * without touching it.
- */
-.place {
+.inner {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  padding: var(--snug) 0;
-  border-bottom: var(--hair) solid var(--rule);
-  font-size: var(--type-small);
+  gap: var(--s8);
+  max-width: 680px;
+  padding: var(--s5) var(--s6) var(--s10);
 }
 
-/* The path is its own control, so opening it does not toggle the box. */
-.placePath,
-.placePathPlain {
-  display: block;
-  margin-left: calc(17px + var(--close));
-  font-family: var(--mono);
-  font-size: var(--type-whisper);
-  color: var(--ink-soft);
-  text-align: left;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.group > h2 {
+  font-weight: 600;
 }
-
-.placePath {
-  border-bottom: var(--hair) solid transparent;
-  transition:
-    color var(--quick) var(--ease),
-    border-color var(--quick) var(--ease);
+.group > h2 + p {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: var(--t-small);
+  line-height: 1.55;
 }
-
-.placePath:hover {
-  color: var(--ink);
-  border-bottom-color: var(--ink-ghost);
+.rows {
+  margin-top: var(--s2);
+  border-top: 1px solid var(--line);
 }
-
-/* Opened, the whole path wraps rather than widening the column. */
-.placePath[data-open] {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-overflow: clip;
-}
-
-/*
- * The box and its label are one control, so the whole name is clickable and
- * the hit area is a comfortable size rather than seventeen pixels square.
- */
-.check {
+.row {
   display: flex;
   align-items: center;
-  gap: var(--close);
-  width: 100%;
-  padding: 2px 0;
-  text-align: left;
-  color: var(--ink);
+  justify-content: space-between;
+  gap: var(--s2) var(--s6);
+  min-height: 44px;
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
 }
-
-.checkMark {
-  flex: none;
-  width: 17px;
-  height: 17px;
-  border-radius: var(--round-tight);
-  border: var(--hair) solid var(--ink-ghost);
-  background: var(--paper-raised);
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  line-height: 1;
-  color: transparent;
-  transition:
-    background var(--quick) var(--ease),
-    border-color var(--quick) var(--ease);
+.row[data-wide] {
+  display: block;
 }
-
-.check[aria-checked='true'] .checkMark {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
+.row[data-off] .label {
+  color: var(--text-3);
 }
-
-.check:hover .checkMark {
-  border-color: var(--ink-soft);
-}
-
-.placeLabel {
-  font-size: var(--type-small);
+.text {
   min-width: 0;
 }
-
-.link {
+.hint {
+  margin-top: 1px;
+  max-width: 440px;
+  color: var(--text-3);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+.row > :last-child:not(.text) {
   flex: none;
-  font-size: var(--type-small);
-  color: var(--ink-soft);
-  border-bottom: var(--hair) solid var(--ink-ghost);
-  padding-bottom: 1px;
 }
 
-.link:disabled {
-  opacity: 0.5;
-  cursor: default;
+.folder {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 34px;
+  border-bottom: 1px solid var(--line);
 }
-.link:hover {
-  color: var(--ink);
-  border-bottom-color: var(--honey);
+.folder > span {
+  flex: 1;
+  min-width: 0;
 }
-
-.danger:hover {
-  color: var(--clay-ink);
-  border-bottom-color: var(--clay);
+.folder label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
 }
-
-.aboutPath {
+.path {
+  overflow: hidden;
+  color: var(--text-3);
   font-family: var(--mono);
-  font-size: var(--type-whisper);
-  color: var(--ink-soft);
-  overflow: hidden;
+  font-size: var(--t-micro);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* ---- ignored items -------------------------------------------------------- */
-.ignoreList {
-  list-style: none;
-  margin: var(--close) 0 0;
-  padding: 0;
+.folder > .path:first-child {
+  color: var(--text-2);
+}
+.kind {
+  flex: none !important;
+  color: var(--text-3);
+  font-size: var(--t-small);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+.actions p {
+  color: var(--text-3);
+  font-size: var(--t-small);
+}
+.group > .notice {
+  margin-top: var(--s3);
 }
 
-.ignoreItem {
+.checks {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: baseline;
-  gap: var(--close);
-  padding: var(--snug) 0;
-  border-bottom: var(--hair) solid var(--rule);
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 2px var(--s4);
+  margin-top: var(--s2);
 }
-
-.ignoreLabel {
-  font-size: var(--type-small);
+.checks label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 26px;
+  min-width: 0;
+}
+.checks label > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ignoreKind {
-  font-size: var(--type-whisper);
-  color: var(--ink-faint);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0 var(--s8);
+  margin-top: var(--s2);
+}
+.keys > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  min-height: 30px;
+  border-bottom: 1px solid var(--line);
+}
+.keys dt {
+  color: var(--text-2);
 }
 
-.developerPlaces { margin: var(--close) 0 var(--close); }
-.folder { display: flex; justify-content: space-between; gap: var(--close); padding: var(--snug) 0; }
-.folderActions { display: flex; gap: var(--close); margin: var(--close) 0; }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+}
+.brand > svg {
+  color: var(--accent-text);
+}
+.brand h2 {
+  font-size: var(--t-title);
+}
+.brand p {
+  color: var(--text-2);
+}
+.about > * + * {
+  margin-top: var(--s3);
+}
 
-/* Cache controls inherit the current paper and ink in both themes. */
-.cacheSelect {
-  max-width: 100%;
-  padding: var(--tight) var(--snug);
-  border: var(--hair) solid var(--rule);
-  border-radius: var(--round);
-  color: var(--ink);
-  background: var(--paper-raised);
-  font: inherit;
+/* Diagnostics: long, exact and selectable. */
+.report {
+  margin-top: var(--s3);
+  max-height: 420px;
+  padding: var(--s3) var(--s4);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: var(--t-small);
+  line-height: 1.55;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.report h3 {
+  margin: var(--s3) 0 var(--s1);
+  color: var(--text);
+}
+.entry {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.entry strong {
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.exact {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: var(--t-micro);
+  overflow-wrap: anywhere;
+}
+.for::before {
+  content: '+ ';
+  color: var(--accent-text);
+}
+.against::before {
+  content: '– ';
+  color: var(--warn-text);
+}
+@media (max-width: 940px) {
+  .sections {
+    width: 124px;
+  }
 }

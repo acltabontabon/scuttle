@@ -22,15 +22,15 @@ const TARGETS = [
   {
     slug: 'macos-apple-silicon',
     os: 'macOS',
-    detail: 'Apple silicon — M1 and later',
+    detail: 'M1 and later, macOS 11 or later',
     suffix: '.dmg',
   },
-  { slug: 'macos-intel', os: 'macOS', detail: 'Intel', suffix: '.dmg' },
-  { slug: 'windows-x64-setup', os: 'Windows', detail: '10 or 11, 64-bit', suffix: '.exe' },
+  { slug: 'macos-intel', os: 'macOS', detail: 'macOS 10.15 or later', suffix: '.dmg' },
+  { slug: 'windows-x64-setup', os: 'Windows', detail: 'Windows 10 or 11, 64-bit', suffix: '.exe' },
 ];
 
 /**
- * A guess at which row to point at first — never more than a guess.
+ * A guess at which row to mark — never more than a guess.
  *
  * A browser will tell you it is on a Mac. It will not reliably tell you
  * whether that Mac is Apple silicon or Intel: Safari reports the same platform
@@ -109,22 +109,29 @@ function megabytes(bytes) {
   return typeof bytes === 'number' && bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : '';
 }
 
-function say(element, text) {
-  if (element) element.textContent = text;
+/** The release in a sentence: which one, from when, and what is in it. */
+function describe(release, early) {
+  const line = document.getElementById('release');
+  if (!line) return;
+  const day = new Date(release.published_at ?? NaN);
+  const notes = document.createElement('a');
+  notes.href = release.html_url ?? RELEASES;
+  notes.textContent = 'Release notes';
+  line.replaceChildren(
+    `${early ? 'Early build' : 'Version'} ${(release.tag_name ?? '').replace(/^v/, '')}`,
+    Number.isNaN(day.getTime())
+      ? '. '
+      : `, released ${day.toLocaleDateString('en', { day: 'numeric', month: 'long', year: 'numeric' })}. `,
+    notes,
+  );
 }
 
 export async function setUpDownloads() {
-  const root = document.getElementById('download');
-  const primary = document.getElementById('download-primary');
-  const label = document.getElementById('download-primary-label');
-  const note = document.getElementById('download-primary-note');
+  const macos = document.getElementById('download-macos');
+  const windows = document.getElementById('download-windows');
+  const note = document.getElementById('download-note');
   const list = document.getElementById('download-list');
-  const secondary = document.getElementById('download-secondary');
-  if (!root || !primary || !list) return;
-
-  const rows = new Map(
-    [...list.querySelectorAll('a[data-slug]')].map((anchor) => [anchor.dataset.slug, anchor]),
-  );
+  if (!macos || !windows || !list) return;
 
   let release = null;
   let early = false;
@@ -140,88 +147,54 @@ export async function setUpDownloads() {
   }
 
   if (!release) {
-    // No stable release yet. Say so plainly rather than offering a download
-    // that would 404, and leave every link pointing at the releases page.
-    root.dataset.state = 'none';
-    say(label, 'No builds published yet');
-    say(note, 'watch the repository for the first release');
-    primary.href = RELEASES;
-    if (secondary) {
-      secondary.href = RELEASES;
-      secondary.textContent = 'Follow along on GitHub';
-    }
-    const warning = document.createElement('p');
-    warning.className = 'download-warning';
-    warning.textContent =
-      'No release yet. You can build it from source in the meantime — the README has the commands.';
-    root.append(warning);
+    // Say so plainly rather than offering a download that would 404.
+    for (const button of [macos, windows]) button.href = RELEASES;
+    if (note) note.textContent = 'Nothing is published yet. The README says how to build it from source.';
     return;
   }
 
   const assets = assetsFor(release);
   if (assets.size === 0) return; // A release, but not one we recognise. Leave it be.
-
-  const version = (release.tag_name ?? '').replace(/^v/, '');
-
-  for (const target of TARGETS) {
-    const row = rows.get(target.slug);
-    const asset = assets.get(target.slug);
-    if (!row) continue;
-    if (!asset) {
-      // A target this release does not contain. Point it at the release page
-      // rather than inventing a URL, and say what happened.
-      row.href = release.html_url ?? RELEASES;
-      const detail = row.querySelector('span');
-      if (detail) detail.textContent = `${target.detail} — not in ${release.tag_name}`;
-      continue;
-    }
-    row.href = asset.browser_download_url;
-    const detail = row.querySelector('span');
-    if (detail) detail.textContent = [target.detail, megabytes(asset.size)].filter(Boolean).join(' · ');
-  }
+  const page = release.html_url ?? RELEASES;
+  describe(release, early);
 
   const guess = likelyTarget();
-  // Phones and unrecognised systems get the release page, not an arbitrary
-  // desktop installer presented as though it could run on this device.
-  if (!guess || !assets.has(guess)) {
-    root.dataset.state = early ? 'early' : 'ready';
-    primary.href = release.html_url ?? RELEASES;
-    say(label, early ? 'View early builds' : guess ? 'View available builds' : 'Get Scuttle');
-    say(note, guess ? 'Your suggested build is not in this release' : 'Desktop app · macOS & Windows');
-    if (secondary) {
-      secondary.href = primary.href;
-      secondary.textContent = early ? 'View early builds' : 'Get Scuttle';
+  for (const target of TARGETS) {
+    const row = list.querySelector(`a[data-slug="${target.slug}"]`);
+    if (!row) continue;
+    const asset = assets.get(target.slug);
+    const detail = row.querySelector('span');
+    if (asset) {
+      row.href = asset.browser_download_url;
+      if (detail) detail.textContent = [target.detail, megabytes(asset.size)].filter(Boolean).join(' · ');
+      if (target.slug === guess) row.setAttribute('aria-current', 'true');
+    } else {
+      // Point it at the release rather than inventing an address.
+      row.href = page;
+      if (detail) detail.textContent = `${target.detail} · not in ${release.tag_name}`;
     }
-    return;
   }
-  const chosen = assets.get(guess);
-  const chosenTarget = TARGETS.find((target) => assets.get(target.slug) === chosen);
 
-  if (chosen && chosenTarget) {
-    root.dataset.state = early ? 'early' : 'ready';
-    primary.href = chosen.browser_download_url;
-    say(label, early ? `Try the alpha on ${chosenTarget.os}` : `Download for ${chosenTarget.os}`);
-    say(
-      note,
-      [version && `${version}`, chosenTarget.detail, megabytes(chosen.size)]
-        .filter(Boolean)
-        .join(' · '),
-    );
-    rows.get(chosenTarget.slug)?.setAttribute('aria-current', 'true');
-    if (secondary) {
-      secondary.href = chosen.browser_download_url;
-      if (early) secondary.textContent = 'Try the alpha';
-    }
+  // Someone on a phone is reading, not installing: the release page is of more
+  // use there than a disk image.
+  const here = guess !== null;
+  const lead = (button, slug) => {
+    const asset = here ? assets.get(slug) : undefined;
+    button.href = asset?.browser_download_url ?? page;
+  };
+  lead(macos, 'macos-apple-silicon');
+  lead(windows, 'windows-x64-setup');
 
-    if (early) {
-      // Said in words next to the button, not only in the version number.
-      const aside = document.createElement('p');
-      aside.className = 'download-warning';
-      aside.innerHTML =
-        'This is an early build. It does what the page describes and its tests pass on both systems, ' +
-        'but it has not been run on many machines yet — so keep an eye on what you empty from the drawer. ' +
-        `<a href="${release.html_url ?? RELEASES}">What is in it</a>.`;
-      root.append(aside);
-    }
+  if (note) {
+    const all = document.createElement('a');
+    all.href = '#install';
+    all.textContent = guess?.startsWith('macos') ? 'On an Intel Mac?' : 'All downloads';
+    const said = [
+      early && 'This is an early build. It has not been run on many computers yet.',
+      guess?.startsWith('macos') && 'The macOS download is for Apple silicon.',
+      guess?.startsWith('windows') && 'For Windows 10 or 11, 64-bit.',
+      !guess && 'macOS 10.15 or later, Windows 10 or later.',
+    ].filter(Boolean);
+    note.replaceChildren(`${said.join(' ')} `, all);
   }
 }

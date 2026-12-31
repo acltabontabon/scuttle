@@ -44,7 +44,7 @@ impl Detector for UnpackedArchiveDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Looking for things already unpacked"
+        "Checking for archives already unpacked"
     }
 
     fn observe(&mut self, entry: &FileEntry, ctx: &ScanContext) {
@@ -82,7 +82,7 @@ impl Detector for UnpackedArchiveDetector {
             if let Some(days) = entry.idle_days(ctx.now_unix).filter(|days| *days >= 30) {
                 finding = finding.with(EvidenceKind::UntouchedFor { days });
             }
-            sink.emit(finding.saying("Already unpacked, right beside itself.".to_string()));
+            sink.emit(finding.saying("Already unpacked, in the folder next to it.".to_string()));
         }
     }
 }

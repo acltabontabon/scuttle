@@ -23,7 +23,7 @@ export function bytes(value: number): string {
   return `${size.toFixed(2)} ${UNITS[unit]}`
 }
 
-/** Just the number and unit, split, for typographic layouts. */
+/** The number and its unit apart, for where they are set in different sizes. */
 export function bytesParts(value: number): { value: string; unit: string } {
   const whole = bytes(value)
   const space = whole.lastIndexOf(' ')
@@ -35,17 +35,17 @@ function daysAgo(unix: number | null, now = Date.now()): number | null {
   return Math.max(0, Math.floor((now / 1000 - unix) / 86400))
 }
 
-/** "today", "yesterday", "8 days ago", "about 2 years ago". */
+/** "today", "yesterday", "8 days ago", "2 years ago". */
 export function whenish(unix: number | null, now = Date.now()): string {
   const days = daysAgo(unix, now)
   if (days === null) return 'at some point'
   if (days === 0) return 'today'
   if (days === 1) return 'yesterday'
   if (days < 45) return `${days} days ago`
-  if (days < 365) return `about ${Math.round(days / 30)} months ago`
+  if (days < 365) return `${Math.round(days / 30)} months ago`
   const years = days / 365
-  if (years < 1.5) return 'about a year ago'
-  return `about ${Math.round(years)} years ago`
+  if (years < 1.5) return 'a year ago'
+  return `${Math.round(years)} years ago`
 }
 
 /** Days until a date, floored at zero. */
@@ -70,16 +70,6 @@ export function shortPath(path: string, home?: string): string {
   if (parts.length <= 3) return display
   const shortened = [parts[0], '…', ...parts.slice(-2)].join(separator)
   return rooted ? separator + shortened : shortened
-}
-
-/** A stable pseudo-random number in [0, 1) derived from a string. */
-export function scatter(seed: string, salt = 0): number {
-  let hash = 2166136261 ^ salt
-  for (let i = 0; i < seed.length; i += 1) {
-    hash ^= seed.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-  return ((hash >>> 0) % 100000) / 100000
 }
 
 /** Some of it could not be read, so there is at least this much. */
@@ -109,4 +99,22 @@ export function allOf(n: number): string {
 /** "1 thing", "1,204 things". */
 export function count(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+}
+
+/** "4 s", "1 min 12 s". */
+export function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds} s`
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+}
+
+/** "today, 14:05", "yesterday, 09:12", "12 Mar, 14:05". */
+export function moment(unix: number, now = Date.now()): string {
+  const at = new Date(unix * 1000)
+  const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  const midnight = new Date(now).setHours(0, 0, 0, 0)
+  if (at.getTime() >= midnight) return `today, ${time}`
+  if (at.getTime() >= midnight - 86_400_000) return `yesterday, ${time}`
+  const year = at.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric'
+  return `${at.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year })}, ${time}`
 }

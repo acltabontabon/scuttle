@@ -67,7 +67,7 @@ export function seedJob(current: MoveSnapshot | null, jobId: number): MoveSnapsh
  *    does not yet know how much there is, and a percentage would be invented.
  *  - `determinate`: a real fraction of a real total, counted in files (or in
  *    whole items). Never bytes for a rename — a rename copies none.
- *  - `settling`: everything is dealt with and the Drawer's records are being
+ *  - `settling`: everything is dealt with and quarantine's records are being
  *    written. Held short of full, because nothing is finished until it is
  *    recorded.
  */
@@ -104,11 +104,11 @@ export function trackFor(snapshot: MoveSnapshot): Track {
 
   switch (snapshot.phase) {
     case 'checking': {
-      const label = 'Checking what you picked'
+      const label = 'Checking the selection'
       return { mode: 'indeterminate', fraction: 0, label, detail: null, valueText: label, stopping }
     }
     case 'moving': {
-      const label = stopping ? 'Stopping' : 'Moving to the Drawer'
+      const label = stopping ? 'Stopping' : 'Moving to quarantine'
       if (total === null || total === 0) {
         return { mode: 'indeterminate', fraction: 0, label, detail: null, valueText: label, stopping }
       }
@@ -125,7 +125,7 @@ export function trackFor(snapshot: MoveSnapshot): Track {
       }
     }
     case 'finalizing': {
-      const label = 'Finalizing Drawer records'
+      const label = 'Writing quarantine records'
       return {
         mode: 'settling',
         fraction: SETTLING_FRACTION,
@@ -172,15 +172,15 @@ export function trackFor(snapshot: MoveSnapshot): Track {
  * announced; they are available on demand through the progressbar itself.
  */
 export function announcement(snapshot: MoveSnapshot | null, pending: boolean): string {
-  if (snapshot === null) return pending ? 'Checking what you picked' : ''
+  if (snapshot === null) return pending ? 'Checking the selection' : ''
   if (snapshot.cancelling && !isTerminal(snapshot.phase)) return 'Stopping'
   switch (snapshot.phase) {
     case 'checking':
-      return 'Checking what you picked'
+      return 'Checking the selection'
     case 'moving':
-      return 'Moving to the Drawer'
+      return 'Moving to quarantine'
     case 'finalizing':
-      return 'Finalizing Drawer records'
+      return 'Writing quarantine records'
     default:
       return ''
   }

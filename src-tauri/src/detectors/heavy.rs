@@ -58,7 +58,7 @@ impl Detector for HeavyStrayDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Weighing the big things"
+        "Checking large files"
     }
 
     fn observe(&mut self, entry: &FileEntry, ctx: &ScanContext) {
@@ -167,14 +167,14 @@ impl Detector for HeavyStrayDetector {
 fn file_remark(size: u64, idle_days: Option<u32>) -> String {
     match idle_days {
         Some(days) if days >= 300 => format!(
-            "{}, last touched {days} days ago.\n\nScuttle isn't calling this junk. But that's a lot of storage.",
+            "{}, last changed {days} days ago.\n\nBeing large does not make it unnecessary. It is listed because of the space it takes.",
             human_bytes(size)
         ),
         Some(days) if days >= 60 => format!(
-            "{}, sitting still for {days} days.",
+            "{}, unchanged for {days} days.",
             human_bytes(size)
         ),
-        _ => format!("{}. Still in use, by the look of it.", human_bytes(size)),
+        _ => format!("{}. It changed recently, so it is probably in use.", human_bytes(size)),
     }
 }
 
@@ -184,7 +184,9 @@ fn directory_remark(bytes: u64, files: u64, idle_days: Option<u32>) -> String {
         Some(days) if days >= 300 => {
             format!("{head}\n\nNothing in here has changed in {days} days.")
         }
-        _ => format!("{head}\n\nThis folder is enormous. Scuttle has questions."),
+        _ => format!(
+            "{head}\n\nIt is listed because of its size. Scuttle does not know what it is for."
+        ),
     }
 }
 
@@ -227,7 +229,7 @@ mod tests {
             .remark
             .as_ref()
             .unwrap()
-            .contains("isn't calling this junk"));
+            .contains("does not make it unnecessary"));
     }
 
     #[test]
@@ -304,7 +306,7 @@ mod tests {
             vec![fixture_entry("Downloads/recent.zip", 2, mb(9))],
         );
         let c = one(&fresh);
-        assert!(c.remark.as_ref().unwrap().contains("Still in use"));
+        assert!(c.remark.as_ref().unwrap().contains("probably in use"));
         assert_eq!(c.recommended_action, RecommendedAction::InspectOnly);
     }
 }

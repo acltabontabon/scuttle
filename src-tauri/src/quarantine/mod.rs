@@ -75,6 +75,8 @@ pub struct Quarantine {
     /// Checked before anything is restored: a place that has become
     /// protected since the item left is not somewhere to put it back.
     protected: Option<ProtectedPaths>,
+    /// What everything done through this is recorded as part of.
+    session: Option<String>,
 }
 
 /// Where a restored item actually ended up.
@@ -120,7 +122,14 @@ impl Quarantine {
             store,
             retention_days,
             protected: None,
+            session: None,
         }
+    }
+
+    /// Record whatever is done from here on as one thing.
+    pub fn in_session(mut self, id: &str) -> Quarantine {
+        self.session = Some(id.to_string());
+        self
     }
 
     /// Refuse restores into anything this table protects.
@@ -149,7 +158,7 @@ impl Quarantine {
             .any(|drawer| safety::paths::is_within(&destination, drawer))
         {
             return Err(ScuttleError::Refused(
-                "That record points back into the Drawer itself.".into(),
+                "That record points back into quarantine itself.".into(),
             ));
         }
         let home = dirs::home_dir();
@@ -157,7 +166,7 @@ impl Quarantine {
         if let Some(link) = safety::paths::first_link_below(&destination, &base) {
             return Err(ScuttleError::Refused(format!(
                 "The way back to where this came from now passes through a link ({}). Scuttle \
-                 will not follow it; the item is still safe in the Drawer.",
+                 will not follow it; the item is still safe in quarantine.",
                 link.display()
             )));
         }
@@ -167,7 +176,7 @@ impl Quarantine {
             .and_then(|p| p.rule_against_return(&destination, category))
         {
             return Err(ScuttleError::Refused(format!(
-                "Where this came from is now protected ({}). It is still safe in the Drawer.",
+                "Where this came from is now protected ({}). It is still safe in quarantine.",
                 rule.name
             )));
         }
@@ -357,16 +366,14 @@ impl Quarantine {
                     "That item is still being moved. Try again in a moment.".into(),
                 ))
             }
-            QuarantineStatus::Removing => {
-                return Err(ScuttleError::Refused(
-                    "Part of this is already gone for good, so putting back the rest would not \
+            QuarantineStatus::Removing => return Err(ScuttleError::Refused(
+                "Part of this was already removed permanently, so restoring the rest would not \
                      bring it back."
-                        .into(),
-                ))
-            }
+                    .into(),
+            )),
             _ => {
                 return Err(ScuttleError::Refused(
-                    "That item has already left the Drawer.".into(),
+                    "That item has already left quarantine.".into(),
                 ))
             }
         }
@@ -375,7 +382,7 @@ impl Quarantine {
         let drawer = self.connected_drawer_of(&record.stored_path)?;
         if !record.stored_path.exists() {
             return Err(ScuttleError::Stale(
-                "The held copy is no longer there. Nothing to restore.".into(),
+                "The quarantined copy is no longer there. Nothing to restore.".into(),
             ));
         }
 
@@ -402,9 +409,9 @@ impl Quarantine {
                     Ok(_) => {
                         let _ = self.store.set_attention(id, true);
                         return Err(ScuttleError::Refused(
-                            "The copy in the Drawer is not the same as what went in, so Scuttle \
-                             has not put it back. It is still in the Drawer; open the Drawer \
-                             folder to look at it."
+                            "The copy in quarantine is not the same as what went in, so Scuttle \
+                             has not restored it. It is still in quarantine; open the \
+                             quarantine folder to look at it."
                                 .into(),
                         ));
                     }
@@ -481,7 +488,7 @@ impl Quarantine {
             // Put back in the meantime, for one.
             _ => {
                 return Err(ScuttleError::Refused(
-                    "That is no longer in the Drawer.".into(),
+                    "That is no longer in quarantine.".into(),
                 ))
             }
         }
@@ -520,7 +527,7 @@ impl Quarantine {
                 };
                 self.log(now_unix, "remove", &part, "partly removed");
                 return Err(ScuttleError::Refused(format!(
-                    "Some of it would not go ({error}). What is left is still in the Drawer."
+                    "Some of it would not go ({error}). What is left is still in quarantine."
                 )));
             }
         }
@@ -621,6 +628,13 @@ impl Quarantine {
             size: record.size,
             at_unix: now_unix,
             outcome: outcome.to_string(),
+            session_id: self.session.clone(),
+            item_id: Some(record.id.clone()),
+            project: record
+                .details
+                .origin
+                .as_ref()
+                .map(|origin| origin.name.clone()),
         });
     }
 }
@@ -1223,7 +1237,7 @@ mod tests {
 
         let error = f.quarantine.restore(&record.id, 10).unwrap_err();
         assert_eq!(error.code(), "refused");
-        assert!(record.stored_path.exists(), "still safe in the Drawer");
+        assert!(record.stored_path.exists(), "still safe in quarantine");
         assert!(!elsewhere.join("thing.dmg").exists());
     }
 

@@ -1,30 +1,29 @@
 /**
- * Fixtures for the design workbench.
+ * Fixtures for the design workbench: every page and state of the interface,
+ * without waiting for a real scan to turn up the right combination. Only
+ * `preview.html` and the tests use them; the application never does.
  *
- * These exist so the interface can be looked at — every pile, every verdict,
- * every empty state — without waiting for a real rummage to turn up the right
- * combination. They are reachable only from `preview.html`, which is not part
- * of the shipping application: nothing in `src/app` or `src/features` imports
- * this file, and the production bundle does not contain it.
- *
- * The shapes are copied from real scan output rather than invented, so the
- * workbench stays honest about what the core actually produces.
+ * The shapes are copied from what the core really sends.
  */
 
-import type { Removal } from '@/app/store'
+import { EMPTY_SCAN, type Removal, type ScanState } from '@/app/store'
+import { sum } from '@/features/quarantine/held'
 import type { BurrowStatus } from '@/features/burrow/phrasing'
 import type {
   BackgroundStatus,
   Candidate,
   HeldItem,
   FindingResult,
+  Drive,
   HistoryEntry,
   IssueGroup,
   MovePlan,
   MoveReport,
   MoveSnapshot,
+  Origin,
   PlannedItem,
   QuarantineView,
+  Session,
   Settings,
   SpaceOverview,
   UpdateInfo,
@@ -32,10 +31,17 @@ import type {
   UpdateSnapshot,
 } from '@/lib/types'
 
-import { CANDIDATES } from './findings'
+import { CANDIDATES, FINDINGS, silakbo, worktree } from './findings'
 
 export { CANDIDATES }
-export { EMPTY_FINDINGS, FINDINGS, GLANCE_FINDINGS } from './findings'
+export {
+  EMPTY_FINDINGS,
+  FINDINGS,
+  GLANCE_FINDINGS,
+  manyFindings,
+  NO_FINDINGS,
+  PROJECTS,
+} from './findings'
 
 const DAY = 86400
 const now = Math.floor(Date.now() / 1000)
@@ -43,7 +49,7 @@ const now = Math.floor(Date.now() / 1000)
 function held(partial: Partial<HeldItem> & Pick<HeldItem, 'id' | 'display_name' | 'original_path' | 'category' | 'size'>): HeldItem {
   return {
     finding_id: partial.id,
-    stored_path: `/Users/rummager/Library/Application Support/Scuttle/Quarantine/${partial.id}`,
+    stored_path: `/Users/sam/Library/Application Support/Scuttle/Quarantine/${partial.id}`,
     content_hash: null,
     evidence: [],
     quarantined_unix: now - 2 * DAY,
@@ -58,7 +64,11 @@ function held(partial: Partial<HeldItem> & Pick<HeldItem, 'id' | 'display_name' 
   }
 }
 
-export const DRAWER: QuarantineView = {
+const of = (origin: Origin) => ({
+  details: { label: null, origin, disk: null, cleanup: null, cost: null, parts: [] },
+})
+
+export const HELD: QuarantineView = {
   retention_days: 14,
   held_bytes: 24.6 * 1024 ** 3,
   released_bytes: 61.3 * 1024 ** 3,
@@ -66,23 +76,25 @@ export const DRAWER: QuarantineView = {
     held({
       id: 'q1',
       display_name: 'silakbo: debug output from another Rust version',
-      original_path: '/Users/rummager/Code/silakbo/target/debug',
+      original_path: '/Users/sam/Code/silakbo/target/debug',
       category: 'developer_debris',
       size: 11.2 * 1024 ** 3,
       mode: 'parts',
       item_count: 214,
+      ...of(silakbo),
     }),
     held({
       id: 'q2',
       display_name: 'silakbo-fix-audio: debug build',
-      original_path: '/Users/rummager/Code/silakbo/.claude/worktrees/fix-audio/target/debug',
+      original_path: '/Users/sam/Code/silakbo/.claude/worktrees/fix-audio/target/debug',
       category: 'developer_debris',
       size: 9.8 * 1024 ** 3,
+      ...of(worktree),
     }),
     held({
       id: 'q3',
       display_name: 'Google Chrome.dmg',
-      original_path: '/Users/rummager/Downloads/Google Chrome.dmg',
+      original_path: '/Users/sam/Downloads/Google Chrome.dmg',
       category: 'installers',
       size: 212 * 1024 ** 2,
       quarantined_unix: now - 13 * DAY,
@@ -91,7 +103,7 @@ export const DRAWER: QuarantineView = {
     held({
       id: 'q4',
       display_name: 'com.sublimetext.4',
-      original_path: '/Users/rummager/Library/Application Support/com.sublimetext.4',
+      original_path: '/Users/sam/Library/Application Support/com.sublimetext.4',
       category: 'ghosts',
       size: 512 * 1024 ** 2,
       keep: true,
@@ -115,36 +127,146 @@ export const DRAWER: QuarantineView = {
   ],
 }
 
-export const HISTORY: HistoryEntry[] = (
-  [
-    ['quarantine', 'held', 'silakbo: debug output from another Rust version', 'developer_debris', 11.2 * 1024, 0],
-    ['quarantine', 'held', 'silakbo-fix-audio: debug build', 'developer_debris', 9.8 * 1024, 0],
-    ['restore', 'restored', 'Isla: Unity imported assets', 'game_dev', 6.4 * 1024, 3],
-    ['remove', 'removed permanently', 'talaan: release build files', 'developer_debris', 3.1 * 1024, 9],
-    ['remove', 'expired', 'Slack-4.47.65.dmg', 'installers', 178, 12],
-  ] as const
-).map(([action, outcome, display_name, category, mb, days], n) => ({
-  id: `h${n}`,
-  action,
-  display_name,
-  category,
-  size: mb * 1024 ** 2,
-  at_unix: now - days * DAY,
-  outcome,
-}))
+function entry(
+  id: string,
+  display_name: string,
+  size: number,
+  over: Partial<HistoryEntry> = {},
+): HistoryEntry {
+  return {
+    id,
+    action: 'quarantine',
+    display_name,
+    category: 'developer_debris',
+    size,
+    at_unix: now - 3600,
+    outcome: 'held',
+    session_id: null,
+    item_id: null,
+    project: null,
+    held: false,
+    ...over,
+  }
+}
 
-/** Six things about to go for good, and the same halfway through. */
+function session(partial: Partial<Session> & Pick<Session, 'id' | 'action' | 'entries'>): Session {
+  const { entries } = partial
+  const at = partial.started_unix ?? now - 3600
+  return {
+    source: 'app',
+    profile: null,
+    started_unix: at,
+    finished_unix: at + 4,
+    items: entries.length,
+    bytes: entries.reduce((total, each) => total + each.size, 0),
+    skipped: 0,
+    failed: 0,
+    problems: [],
+    projects: [],
+    categories: ['developer_debris'],
+    restorable: entries.filter((each) => each.held).length,
+    ...partial,
+  }
+}
+
+const GB = 1024 ** 3
+export const SESSIONS: Session[] = [
+  session({
+    id: 'w1',
+    action: 'quarantine',
+    profile: 'recommended',
+    projects: ['silakbo', 'silakbo-fix-audio'],
+    skipped: 1,
+    problems: [{ name: 'silakbo: old incremental debug caches', message: 'It changed since the scan, so it was left where it is.' }],
+    entries: [
+      entry('w1a', 'silakbo: debug output from another Rust version', 11.2 * GB, { held: true, item_id: 'q1' }),
+      entry('w1b', 'silakbo-fix-audio: debug build', 9.8 * GB, { held: true, item_id: 'q2' }),
+    ],
+  }),
+  session({
+    id: 'w2',
+    action: 'remove',
+    started_unix: now - 26 * 3600,
+    projects: ['talaan'],
+    entries: [entry('w2a', 'talaan: release build files', 3.1 * GB, { action: 'remove', outcome: 'removed permanently' })],
+  }),
+  session({
+    id: 'w3',
+    action: 'restore',
+    source: 'cli',
+    started_unix: now - 3 * DAY,
+    projects: ['Isla'],
+    categories: ['game_dev'],
+    entries: [entry('w3a', 'Isla: Unity imported assets', 6.4 * GB, { action: 'restore', category: 'game_dev', outcome: 'restored' })],
+  }),
+  session({
+    id: 'w4',
+    action: 'remove',
+    source: 'automatic',
+    started_unix: now - 12 * DAY,
+    categories: ['installers'],
+    entries: [entry('w4a', 'Slack-4.47.65.dmg', 178 * 1024 ** 2, { action: 'remove', category: 'installers', outcome: 'expired' })],
+  }),
+]
+
+const part = (tally: { bytes: number; count: number; at_least: boolean }, share: number) => ({
+  ...tally,
+  bytes: tally.bytes * share,
+})
+function drive(over: Partial<Drive> & Pick<Drive, 'id' | 'name' | 'path' | 'total' | 'free'>, share: number): Drive {
+  const { totals } = FINDINGS
+  return {
+    home: over.id === 'home',
+    held: 0,
+    totals: {
+      recommended: part(totals.recommended, share),
+      review: part(totals.review, share),
+      noticed: part(totals.noticed, share),
+      protected: part(totals.protected, share),
+    },
+    ...over,
+  }
+}
+export const DRIVES: Drive[] = [
+  drive({ id: 'home', name: 'Macintosh HD', path: '/', total: 994 * GB, free: 263 * GB, held: sum(HELD.items) }, 0.8),
+  drive({ id: 'Studio', name: 'Studio', path: '/Volumes/Studio', total: 2000 * GB, free: 1240 * GB }, 0.15),
+  drive({ id: 'Games', name: 'Games', path: '/Volumes/Games', total: 500 * GB, free: 61 * GB }, 0.05),
+]
+
+const running: ScanState = {
+  ...EMPTY_SCAN,
+  status: 'running',
+  scanId: 'preview',
+  phase: { phase: 'rummaging', area: 'Code' },
+  progress: {
+    files_seen: 418_233,
+    bytes_seen: 210 * GB,
+    candidates_found: 23,
+    reclaimable_bytes: 31.4 * GB,
+    projects_found: 6,
+    elapsed_ms: 12_400,
+    current_area: '~/Code/silakbo',
+  },
+  latest: CANDIDATES.slice(0, 5),
+}
+export const SCAN_SCENES: Record<string, ScanState> = {
+  idle: EMPTY_SCAN,
+  running,
+  failed: { ...EMPTY_SCAN, status: 'failed', error: 'Scuttle could not read its database.' },
+}
+
+/** Things about to be removed permanently, and the same halfway through. */
 export const REMOVAL_SCENES: { id: string; label: string; removal: Removal }[] = [
   {
     id: 'removal',
     label: 'Removing: before',
-    removal: { items: DRAWER.items.filter((item) => item.connected), running: false, progress: null },
+    removal: { items: HELD.items.filter((item) => item.connected), running: false, progress: null },
   },
   {
     id: 'removal-running',
     label: 'Removing: under way',
     removal: {
-      items: DRAWER.items.filter((item) => item.connected),
+      items: HELD.items.filter((item) => item.connected),
       running: true,
       progress: { done: 2, total: 5, bytes: 21 * 1024 ** 3 },
     },
@@ -168,7 +290,7 @@ export const SPACE: SpaceOverview = {
     { label: 'Documents', bytes: 4 * 1024 ** 3, complete: true },
   ],
   worth_checking: [
-    { category: 'developer_debris', label: 'Developer builds', bytes: 62 * 1024 ** 3, count: 41 },
+    { category: 'developer_debris', label: 'Developer artifacts', bytes: 62 * 1024 ** 3, count: 41 },
     { category: 'heavy_strays', label: 'Large files', bytes: 47 * 1024 ** 3, count: 22 },
     { category: 'game_dev', label: 'Game development', bytes: 16 * 1024 ** 3, count: 5 },
     { category: 'installers', label: 'Installers and archives', bytes: 11 * 1024 ** 3, count: 26 },
@@ -202,7 +324,8 @@ export const SETTINGS: Settings = {
   launch_at_login: false,
   background_intro_seen: false,
   auto_check_updates: true,
-  personality: 'full',
+  custom_profile: { categories: [], projects: [], drives: [], without_projects: [] },
+  confirm_moves: 'always',
 }
 
 export const BACKGROUND_STATUS: BackgroundStatus = {
@@ -221,7 +344,7 @@ export const BACKGROUND_STATUS: BackgroundStatus = {
 }
 
 
-// ---- a move into the drawer, at each moment worth looking at ---------------
+// ---- a move into quarantine, at each moment worth looking at ---------------
 
 const MB = 1024 * 1024
 
@@ -289,6 +412,7 @@ function report(over: Partial<MoveReport>): MoveReport {
     kept: null,
     findings: [result({})],
     notice: null,
+    session_id: null,
     ...over,
   }
 }
@@ -395,16 +519,16 @@ export const MOVE_SCENES: { id: string; label: string; snapshot: MoveSnapshot | 
 // these can be produced on demand from a real build without a real release.
 
 const UPDATE_INFO: UpdateInfo = {
-  version: '0.1.0-alpha.3',
+  version: '1.1.0',
   notes:
-    '### Added\n- Scuttle can now update itself, when asked.\n\n### Fixed\n- A move that was waiting on a slow disk no longer looks stuck.',
+    '### Added\n- Projects have a page of their own.\n\n### Fixed\n- A move that was waiting on a slow disk no longer looks stuck.',
   date_unix: 1_790_000_000,
 }
 
 function updateScene(state: UpdatePhase, over: Partial<UpdateSnapshot> = {}): UpdateSnapshot {
   return {
-    current_version: '0.1.0-alpha.2',
-    channel: 'alpha',
+    current_version: '1.0.0',
+    channel: 'stable',
     state,
     dismissed: false,
     blocked: null,
@@ -421,7 +545,7 @@ export const UPDATE_SCENES: Record<string, UpdateSnapshot> = {
   ready: updateScene({ phase: 'ready', info: UPDATE_INFO }),
   blocked: updateScene(
     { phase: 'ready', info: UPDATE_INFO },
-    { blocked: 'Scuttle can’t restart while it’s moving files into the Drawer. Try again once that finishes.' },
+    { blocked: 'Scuttle can’t restart while it’s moving files. Try again once that finishes.' },
   ),
   installing: updateScene({ phase: 'installing', info: UPDATE_INFO }),
   failed: updateScene(
@@ -468,9 +592,9 @@ function invented(c: Candidate): number | null {
   return Math.ceil(c.size / 190_000)
 }
 
-/** What "clean up what's recommended" shows for the findings in the workbench. */
-function recommended(): MovePlan {
-  const items = CANDIDATES.filter((c) => c.assessment.eligibility === 'suggested').map((c) =>
+/** What the core would answer for these, had all of them been there. */
+export function planFor(chosen: readonly Candidate[]): MovePlan {
+  const items = chosen.map((c) =>
     planned({
       finding_id: c.id,
       display_name: c.display_name,
@@ -481,8 +605,8 @@ function recommended(): MovePlan {
       pieces: c.details.parts.slice(0, 12).map((part) => part.rel),
       cost: c.details.cost,
       impact: c.assessment.impact,
-      eligibility: 'suggested',
-      kept_until_removed: false,
+      eligibility: c.assessment.eligibility,
+      kept_until_removed: c.assessment.eligibility !== 'suggested',
       reasons: c.evidence.map((e) => ({ summary: e.summary, negative: e.negative })),
     }),
   )
@@ -492,7 +616,7 @@ function recommended(): MovePlan {
     ready: items.length,
     ready_bytes: items.reduce((total, item) => total + item.size, 0),
     drawers: [
-      '/Users/rummager/Library/Application Support/Scuttle/Quarantine',
+      '/Users/sam/Library/Application Support/Scuttle/Quarantine',
       '/Volumes/Studio/.scuttle-drawer',
       '/Volumes/Games/.scuttle-drawer',
     ],
@@ -501,7 +625,11 @@ function recommended(): MovePlan {
 }
 
 export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
-  { id: 'recommended', label: "Review: what's recommended", plan: recommended() },
+  {
+    id: 'recommended',
+    label: 'Review: what is recommended',
+    plan: planFor(CANDIDATES.filter((c) => c.assessment.eligibility === 'suggested')),
+  },
   {
     id: 'batch',
     label: 'Review: a batch with cautions',
@@ -510,7 +638,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
         planned({
           finding_id: 'r1',
           display_name: 'DiscordSetup.exe',
-          path: 'C:\\Users\\rummager\\Downloads\\DiscordSetup.exe',
+          path: 'C:\\Users\\sam\\Downloads\\DiscordSetup.exe',
           size: 94 * 1024 ** 2,
           impact: 'redownloadable',
           kept_until_removed: false,
@@ -523,7 +651,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
         planned({
           finding_id: 'r2',
           display_name: 'thesis-draft-final-FINAL.pdf',
-          path: '/Users/rummager/Downloads/thesis-draft-final-FINAL.pdf',
+          path: '/Users/sam/Downloads/thesis-draft-final-FINAL.pdf',
           size: 18 * 1024 ** 2,
           reasons: [
             { summary: '18.0 MB on disk', negative: false },
@@ -534,7 +662,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
         planned({
           finding_id: 'r3',
           display_name: 'old-renders',
-          path: '/Users/rummager/Movies/old-renders',
+          path: '/Users/sam/Movies/old-renders',
           shape: 'folder',
           contains: 214,
           size: 6.2 * 1024 ** 3,
@@ -545,14 +673,14 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
         planned({
           finding_id: 'r4',
           display_name: 'take-3.mov',
-          path: '/Users/rummager/Movies/old-renders/take-3.mov',
+          path: '/Users/sam/Movies/old-renders/take-3.mov',
           status: 'included',
           note: 'Inside old-renders, which moves as a whole.',
         }),
         planned({
           finding_id: 'r5',
           display_name: '.ssh backup',
-          path: '/Users/rummager/Downloads/backup',
+          path: '/Users/sam/Downloads/backup',
           shape: 'folder',
           status: 'refused',
           eligibility: 'blocked',
@@ -561,14 +689,14 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
         planned({
           finding_id: 'r6',
           display_name: 'com.oldstudio.viewer',
-          path: '/Users/rummager/Library/Application Support/com.oldstudio.viewer',
+          path: '/Users/sam/Library/Application Support/com.oldstudio.viewer',
           shape: 'folder',
           contains: 96,
           size: 310 * 1024 ** 2,
           impact: 'application_data',
           status: 'refused',
           look_again: true,
-          note: 'Something in com.oldstudio.viewer changed since Scuttle looked. Look again before moving it.',
+          note: 'Something in com.oldstudio.viewer changed since the scan. Check it again before moving it.',
         }),
       ],
       cautions: [
@@ -577,7 +705,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
       ],
       ready: 3,
       ready_bytes: 6.5 * 1024 ** 3,
-      drawers: ['/Users/rummager/Library/Application Support/Scuttle/Quarantine'],
+      drawers: ['/Users/sam/Library/Application Support/Scuttle/Quarantine'],
       retention_days: 14,
     },
   },
@@ -589,7 +717,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
         planned({
           finding_id: 'a1',
           display_name: 'Discord',
-          path: 'C:\\Users\\rummager\\AppData\\Local\\Discord',
+          path: 'C:\\Users\\sam\\AppData\\Local\\Discord',
           shape: 'folder',
           contains: 1184,
           size: 412 * 1024 ** 2,
@@ -610,7 +738,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
       ],
       ready: 1,
       ready_bytes: 412 * 1024 ** 2,
-      drawers: ['C:\\Users\\rummager\\AppData\\Local\\Scuttle\\Quarantine'],
+      drawers: ['C:\\Users\\sam\\AppData\\Local\\Scuttle\\Quarantine'],
       retention_days: 14,
     },
   },
@@ -622,7 +750,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
         planned({
           finding_id: 'x1',
           display_name: 'Discord.exe',
-          path: 'C:\\Users\\rummager\\AppData\\Local\\Discord\\app-1.0.9001\\Discord.exe',
+          path: 'C:\\Users\\sam\\AppData\\Local\\Discord\\app-1.0.9001\\Discord.exe',
           status: 'refused',
           impact: 'application_install',
           eligibility: 'explicit_only',
@@ -638,36 +766,25 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
   },
 ]
 
-const burrowBase: BurrowStatus = {
+const tray: BurrowStatus = {
   now_unix: now,
   has_looked: true,
   last_look_unix: now - 3 * DAY,
   found: 23,
-  suggested: 4,
-  drawer_items: 0,
-  drawer_bytes: 0,
+  suggested: 14,
+  suggested_bytes: 41.6 * GB,
+  drawer_items: 6,
+  drawer_bytes: sum(HELD.items),
   needs_attention: 0,
   busy: null,
-  personality: 'full',
   reduced_motion: null,
   appearance: 'system',
 }
 
-export const BURROW_SCENES: { id: string; label: string; status: BurrowStatus; roll: number }[] = [
-  { id: 'found', label: 'Burrow: found things', status: burrowBase, roll: 0.05 },
-  {
-    id: 'drawer',
-    label: 'Burrow: drawer in use',
-    status: { ...burrowBase, found: 0, suggested: 0, drawer_items: 6, drawer_bytes: 3.1 * 1024 ** 3 },
-    roll: 0.3,
-  },
-  {
-    id: 'busy',
-    label: 'Burrow: moving',
-    status: { ...burrowBase, busy: 'moving files into the Drawer' },
-    roll: 0.1,
-  },
-  { id: 'new', label: 'Burrow: first time', status: { ...burrowBase, has_looked: false, last_look_unix: null, found: 0, suggested: 0 }, roll: 0.9 },
-  { id: 'quiet', label: 'Burrow: quiet', status: { ...burrowBase, personality: 'quiet' }, roll: 0.05 },
-  { id: 'attention', label: 'Burrow: needs a look', status: { ...burrowBase, needs_attention: 1, drawer_items: 2, drawer_bytes: 1024 ** 3 }, roll: 0.05 },
-]
+export const TRAY_SCENES: Record<string, BurrowStatus> = {
+  found: tray,
+  nothing: { ...tray, found: 0, suggested: 0, suggested_bytes: 0, drawer_items: 0, drawer_bytes: 0 },
+  busy: { ...tray, busy: 'moving files into quarantine' },
+  first: { ...tray, has_looked: false, last_look_unix: null, found: 0, suggested: 0, suggested_bytes: 0, drawer_items: 0 },
+  attention: { ...tray, needs_attention: 1 },
+}

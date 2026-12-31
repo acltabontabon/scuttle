@@ -94,7 +94,7 @@ xcrun stapler validate "src-tauri/target/release/bundle/dmg/Scuttle_0.1.0_aarch6
 
 Scuttle is not sandboxed. A sandboxed app cannot read Downloads, Desktop and
 application support directories without a per-folder user selection, which
-would make a one-button rummage impossible.
+would make a one-button scan impossible.
 
 It requests no special entitlements: no Full Disk Access, no accessibility. The
 system's own consent prompts for Downloads, Desktop and Documents apply, and
@@ -157,10 +157,10 @@ application but **leaves Scuttle's data directory in place**
 user has not decided about. That is deliberate, and the uninstaller says so.
 
 There is an irony here that is worth stating plainly: a utility that finds
-leftovers from uninstalled software should not leave a pile of its own. It
+leftovers from uninstalled software should not leave some of its own. It
 leaves exactly one directory, it tells you where, and the Settings screen shows
-the path. If things from another drive were put in the Drawer, they are held on
-that drive, in a hidden `.scuttle-drawer` folder at its top; empty the Drawer
+the path. If things from another drive were moved to quarantine, they are held on
+that drive, in a hidden `.scuttle-drawer` folder at its top; empty quarantine
 before uninstalling and nothing is left there.
 
 ## What has and has not been tested

@@ -121,6 +121,39 @@ fn an_agents_old_logs_can_go_and_everything_it_knows_stays() {
 }
 
 #[test]
+fn an_editor_with_an_agent_loses_old_logs_and_nothing_else() {
+    let w = World::new();
+    let data = if cfg!(target_os = "macos") {
+        "Library/Application Support/Cursor"
+    } else if cfg!(windows) {
+        "AppData/Roaming/Cursor"
+    } else {
+        ".config/Cursor"
+    };
+    let at = |rel: &str| format!("{data}/{rel}");
+    w.piece(&at("logs/20260101T093000/main.log"), 90);
+    let stays = [
+        at("logs/20260801T093000/main.log"),
+        at("logs/notes/mine.txt"),
+        at("User/globalStorage/state.vscdb"),
+        at("User/workspaceStorage/ab12/chats.json"),
+        at("User/History/1f/entries.json"),
+        at("User/settings.json"),
+    ];
+    w.piece(&stays[0], 1);
+    for path in &stays[1..] {
+        w.piece(path, 400);
+    }
+    let found = w.places();
+    let old = get(&found, "Old logs");
+    assert_eq!(old.details.origin.as_ref().unwrap().name, "Cursor");
+    assert_eq!(parts(old), ["20260101T093000"]);
+    assert_eq!(old.category, Category::AgentLeftovers);
+    untouched(&w, &found, &stays.each_ref().map(String::as_str));
+    w.gate(old).unwrap();
+}
+
+#[test]
 fn recordings_an_agent_made_to_be_watched_are_a_persons_choice() {
     let w = World::new();
     w.piece(".gemini/antigravity/browser_recordings/a1/0001.jpg", 60);

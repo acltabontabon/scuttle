@@ -1,0 +1,50 @@
+.cleanup {
+  --cols: 15px minmax(0, 1fr) 148px 104px 84px 112px 26px;
+}
+.developer {
+  --cols: 15px minmax(0, 1fr) 100px 92px 92px 96px 26px;
+}
+.levelWide {
+  grid-column: span 2;
+  justify-self: end;
+}
+.headSize {
+  justify-self: end;
+}
+
+/* Beside open details, or in a narrow window, only what is needed to decide. */
+[data-aside] .cleanup {
+  --cols: 15px minmax(0, 1fr) 84px 112px 26px;
+}
+[data-aside] .developer {
+  --cols: 15px minmax(0, 1fr) 40px 56px 96px 26px;
+}
+[data-aside] .optional {
+  display: none !important;
+}
+@media (max-width: 980px) {
+  .cleanup {
+    --cols: 15px minmax(0, 1fr) 84px 112px 26px;
+  }
+  .developer {
+    --cols: 15px minmax(0, 1fr) 40px 56px 96px 26px;
+  }
+  .optional {
+    display: none !important;
+  }
+}
+
+.notices {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--s5);
+  border-bottom: 1px solid var(--line);
+}
+.notices:empty {
+  display: none;
+}
+
+/* No room for it beside the details. ⇧⌘A and the bar below still are. */
+[data-aside] .takeAll {
+  display: none;
+}

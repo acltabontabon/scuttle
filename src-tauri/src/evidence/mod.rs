@@ -290,8 +290,7 @@ fn describe(kind: &EvidenceKind) -> (String, i32, Option<Risk>) {
         }
         GeneratedContent { reason } => (format!("Contents look generated — {reason}"), 25, None),
         DeveloperArtifact { .. } => (
-            "Found by an earlier version of Scuttle. Rummage again to check it properly"
-                .to_string(),
+            "Found by an earlier version of Scuttle. Scan again to check it properly".to_string(),
             0,
             Some(Risk::Moderate),
         ),

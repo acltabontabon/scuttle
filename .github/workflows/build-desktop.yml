@@ -352,6 +352,18 @@ jobs:
           if (-not $info.FileVersion.StartsWith('${{ steps.version.outputs.version }}')) {
             throw "scuttle.exe reports $($info.FileVersion), expected ${{ steps.version.outputs.version }}"
           }
+          # The command line, which the bundler packs because its feature is on
+          # (tauri.windows.conf.json). It has to answer without a window.
+          $cli = Join-Path $exe.DirectoryName 'scuttle-cli.exe'
+          $said = & $cli --version | Out-String
+          if ($LASTEXITCODE -ne 0 -or $said -notmatch [regex]::Escape('${{ steps.version.outputs.version }}')) {
+            throw "scuttle-cli.exe --version said: $said"
+          }
+          $script = Get-ChildItem -Recurse -Filter 'installer.nsi' `
+            -Path 'src-tauri/target/${{ matrix.target }}/release' | Select-Object -First 1
+          if (-not $script -or -not (Select-String -Path $script.FullName -Pattern 'scuttle-cli.exe' -Quiet)) {
+            throw 'The installer does not contain scuttle-cli.exe.'
+          }
           # WebView2 arrives through the download bootstrapper, which is a
           # no-op on Windows 10 1803+ and 11 where the runtime ships with the
           # OS. The installer carries the bootstrapper's invocation, not the

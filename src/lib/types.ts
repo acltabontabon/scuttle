@@ -218,6 +218,75 @@ export interface Group {
   items: Candidate[]
 }
 
+/** Somewhere work happens: a repository, a checkout of one, or a project without. */
+export interface Project {
+  /** The same for as long as the project stays where it is. */
+  id: string
+  name: string
+  path: string
+  /** The repository this is another checkout of. */
+  worktree_of: string | null
+  branch: string | null
+  /** The coding agent whose habit it is to put a checkout here. */
+  agent: string | null
+  stack: string[]
+  /** Folders in it with a build of their own. */
+  modules: number
+  repository: boolean
+  last_active_unix: number | null
+  /** Worked on within the days Settings gives. Null when nothing says so. */
+  active: boolean | null
+  size: number
+  /** What builds and checks wrote into it. */
+  generated: number
+  /** Installed packages. */
+  dependencies: number
+  /** False when part of it could not be read: every figure is a floor. */
+  complete: boolean
+  /** An editor had it open, or something was building in it, during the scan. */
+  open_in: string | null
+  busy_with: string | null
+  /** Its findings, among the groups of the same results. */
+  group_id: string | null
+  /** The drive it is on, unless that is the one the home folder is on. */
+  drive: string | null
+  totals: Totals
+  /** What clearing it means for whoever works on it next. */
+  note: string | null
+}
+
+/** What is going on in a project at this moment. */
+export interface ProjectNow {
+  present: boolean
+  workers: { name: string; kind: 'build' | 'agent' | 'editor' }[]
+  /** False when the system would not say what is running. */
+  known: boolean
+}
+
+export interface Drive {
+  /** What it is called in a profile: `home` for the one the home folder is on. */
+  id: string
+  name: string
+  path: string
+  home: boolean
+  total: number
+  free: number
+  totals: Totals
+  /** Space quarantine takes up on it. Moved, and not free until removed. */
+  held: number
+}
+
+/** How much of what was found to look at. Never changes a verdict. */
+export type Profile = 'recommended' | 'developer' | 'deep_review' | 'custom'
+
+/** What the custom profile takes in. An empty list means all of them. */
+export interface ProfileScope {
+  categories: Category[]
+  projects: string[]
+  drives: string[]
+  without_projects: string[]
+}
+
 export interface HiccupSummary {
   permission_denied: number
   vanished: number
@@ -239,6 +308,9 @@ export interface Findings {
   kind: ScanKind
   /** Whether the scan that produced these was stopped before it finished. */
   cancelled: boolean
+  duration_ms: number
+  /** Every project that was gone through, with what was found in it. */
+  projects: Project[]
 }
 
 export type Phase =
@@ -252,6 +324,10 @@ export interface Progress {
   files_seen: number
   bytes_seen: number
   candidates_found: number
+  /** Everything found so far that could be freed, each byte once. */
+  reclaimable_bytes: number
+  projects_found: number
+  elapsed_ms: number
   current_area: string
 }
 
@@ -359,7 +435,7 @@ export interface RestoreOutcome {
   renamed: boolean
   /** Files put back. One for a whole item. */
   restored: number
-  /** Files that could not be put back and are still in the drawer. */
+  /** Files that could not be put back and are still in quarantine. */
   remaining: number
   failed: IssueGroup[]
 }
@@ -378,7 +454,7 @@ export interface Refusal {
   message: string
 }
 
-// ---- moving into the drawer ------------------------------------------------
+// ---- moving into quarantine ------------------------------------------------
 
 /** What went wrong, in terms of what a person could do about it. */
 export type FailureKind =
@@ -454,7 +530,7 @@ export interface FindingResult {
 export interface MoveReport {
   outcome: MovePhase
   moved_files: number
-  /** Bytes now in the drawer. Moved, not freed. */
+  /** Bytes now in quarantine. Moved, not freed. */
   moved_bytes: number
   skipped: number
   failed: number
@@ -463,6 +539,8 @@ export interface MoveReport {
   kept: string | null
   findings: FindingResult[]
   notice: string | null
+  /** The cleanup this was, in the history. */
+  session_id: string | null
 }
 
 /** One moment in a move. `job_id` and `rev` only ever rise. */
@@ -491,9 +569,15 @@ export interface MoveSnapshot {
  * can move an application folder.
  */
 export type MoveRequest =
-  | { kind: 'selection'; ids: string[]; retry?: boolean; acknowledged?: CautionKind[] }
+  | {
+      kind: 'selection'
+      ids: string[]
+      retry?: boolean
+      acknowledged?: CautionKind[]
+      profile?: Profile | null
+    }
   | { kind: 'single'; id: string; acknowledged?: CautionKind[] }
-  | { kind: 'confident'; category?: Category | null }
+  | { kind: 'confident'; category?: Category | null; profile?: Profile | null }
   | { kind: 'group'; id: string; keep: KeepChoice; acknowledged?: CautionKind[] }
   | { kind: 'member'; id: string; member_index: number; acknowledged?: CautionKind[] }
 
@@ -541,7 +625,7 @@ export interface MovePlan {
   ready: number
   /** None of it counted twice. */
   ready_bytes: number
-  /** Where things go: every drive has a Drawer of its own. */
+  /** Where things go: every drive has a quarantine folder of its own. */
   drawers: string[]
   retention_days: number
 }
@@ -618,11 +702,12 @@ export interface Settings {
    */
   auto_check_updates: boolean
 
+  custom_profile: ProfileScope
   /**
-   * How chatty Scuttle is. `quiet` keeps every message plain and skips the
-   * little reactions; nothing about safety or recovery changes.
+   * `when_needed` skips the review of a move only when everything in it is
+   * recommended and nothing needs to be acknowledged.
    */
-  personality: 'full' | 'quiet'
+  confirm_moves: 'always' | 'when_needed'
 }
 
 // ---------------------------------------------------------------------------
@@ -716,6 +801,34 @@ export interface HistoryEntry {
   size: number
   at_unix: number
   outcome: string
+  session_id: string | null
+  /** The quarantine record it was about. */
+  item_id: string | null
+  project: string | null
+  /** It is in quarantine right now. */
+  held: boolean
+}
+
+/** One thing somebody, or a deadline, had Scuttle do. */
+export interface Session {
+  id: string
+  source: 'app' | 'cli' | 'automatic'
+  profile: Profile | null
+  action: 'quarantine' | 'restore' | 'remove'
+  started_unix: number
+  finished_unix: number
+  items: number
+  /** What went into quarantine, came back, or was removed for good. */
+  bytes: number
+  skipped: number
+  failed: number
+  problems: { name: string; message: string }[]
+  projects: string[]
+  categories: Category[]
+  /** The first of them; `items` is how many there are. */
+  entries: HistoryEntry[]
+  /** How many of its things are still in quarantine and can go back. */
+  restorable: number
 }
 
 export interface DryRunRow {

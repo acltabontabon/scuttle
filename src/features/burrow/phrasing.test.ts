@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { burrowLine, lastLook, PLAYFUL_SHARE, type BurrowStatus } from './phrasing'
+import { lastScan, statusLine, type BurrowStatus } from './phrasing'
 
 const NOW = 1_800_000_000
 
@@ -11,74 +11,47 @@ function status(partial: Partial<BurrowStatus> = {}): BurrowStatus {
     last_look_unix: NOW - 3 * 86400,
     found: 12,
     suggested: 3,
+    suggested_bytes: 4096,
     drawer_items: 0,
     drawer_bytes: 0,
     needs_attention: 0,
     busy: null,
-    personality: 'full',
     reduced_motion: null,
     appearance: 'system',
     ...partial,
   }
 }
 
-const ROLLS = Array.from({ length: 40 }, (_, i) => i / 40)
-
-describe("Scuttle's line in the burrow", () => {
-  it('is plain most of the time', () => {
-    expect(burrowLine(status(), 0.99)).toBe('12 things worth a look.')
+describe('the line in the tray panel', () => {
+  it('puts what needs attention before everything else', () => {
+    const line = statusLine(status({ needs_attention: 1, busy: 'scanning' }))
+    expect(line).toContain('interrupted')
+    expect(statusLine(status({ needs_attention: 3 }))).toContain('3 items')
   })
 
-  it('is plain whenever Scuttle is asked to be quiet', () => {
-    for (const roll of ROLLS) {
-      expect(burrowLine(status({ personality: 'quiet' }), roll)).toBe('12 things worth a look.')
-    }
+  it('says what Scuttle is busy with', () => {
+    expect(statusLine(status({ busy: 'moving files into quarantine' }))).toBe(
+      'Scuttle is moving files into quarantine.',
+    )
   })
 
-  it('never jokes about something that needs attention', () => {
-    for (const roll of ROLLS) {
-      expect(burrowLine(status({ needs_attention: 1 }), roll)).toContain('needs a look')
-    }
-  })
-
-  it('never jokes while files are moving', () => {
-    for (const roll of ROLLS) {
-      expect(burrowLine(status({ busy: 'moving files into the Drawer' }), roll)).toBe(
-        'Busy moving files into the Drawer.',
-      )
-    }
-  })
-
-  it('only says what is true: no empty-drawer joke when the drawer holds things', () => {
-    for (const roll of ROLLS) {
-      const line = burrowLine(status({ drawer_items: 4, found: 0 }), roll)
-      expect(line).not.toMatch(/empty|landlord/)
-    }
-  })
-
-  it('never claims findings that are not there', () => {
-    for (const roll of ROLLS) {
-      const line = burrowLine(status({ found: 0, drawer_items: 0 }), roll)
-      expect(line).not.toMatch(/found things|worth a look/)
-    }
+  it('recommends nothing when the core does not', () => {
+    expect(statusLine(status())).toBe('Recommended for cleanup')
+    expect(statusLine(status({ suggested: 0 }))).toBe('Nothing is recommended for cleanup.')
+    expect(statusLine(status({ suggested: 0, found: 0 }))).toBe('Nothing to clean up.')
+    expect(statusLine(status({ has_looked: false }))).toBe('Nothing has been scanned yet.')
   })
 
   it('never mentions a path or a file name, and stays short', () => {
-    for (const roll of ROLLS) {
-      for (const s of [status(), status({ found: 0 }), status({ drawer_items: 2 }), status({ has_looked: false })]) {
-        const line = burrowLine(s, roll)
-        expect(line).not.toMatch(/[\\/]|\.\w{2,4}\b/)
-        expect(line.length).toBeLessThan(70)
-      }
+    for (const s of [status(), status({ found: 0 }), status({ needs_attention: 2 }), status({ has_looked: false })]) {
+      expect(statusLine(s)).not.toMatch(/[\\/]|\.\w{2,4}\b/)
+      expect(statusLine(s).length).toBeLessThan(70)
     }
   })
 
-  it('does get playful sometimes', () => {
-    expect(burrowLine(status(), PLAYFUL_SHARE / 2)).not.toBe('12 things worth a look.')
-  })
-
-  it('reads the last look roughly', () => {
-    expect(lastLook(status())).toBe('3 days ago')
-    expect(lastLook(status({ has_looked: false }))).toBe('Not yet')
+  it('reads the last scan roughly', () => {
+    expect(lastScan(status())).toBe('3 days ago')
+    expect(lastScan(status({ last_look_unix: NOW - 60 }))).toBe('Just now')
+    expect(lastScan(status({ has_looked: false }))).toBe('Not yet')
   })
 })

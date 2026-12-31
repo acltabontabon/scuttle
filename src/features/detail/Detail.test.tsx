@@ -21,39 +21,51 @@ const choices = (page: HTMLElement) =>
 
 beforeEach(() => vi.clearAllMocks())
 
-describe('the page of one finding', () => {
-  it('offers to keep it, to say nothing about it, and to leave its project alone', async () => {
+describe('the details of one finding', () => {
+  it('says why it is listed, what speaks against it, and exactly where it is', async () => {
+    const page = await open(get('b1'))
+    expect(page.textContent).toContain('Can be made again: Cargo.toml is still there')
+    expect(page.textContent).toContain('Reasons to leave it')
+    expect(page.textContent).toContain('/Code/silakbo/target/debug')
+    expect(page.textContent).toContain('The next debug build compiles everything again')
+  })
+
+  it('sets commands as code instead of showing the marks around them', async () => {
+    const page = await open(get('k2'))
+    expect([...page.querySelectorAll('code')].map((code) => code.textContent)).toEqual([
+      'next build',
+      'next dev',
+    ])
+    expect(page.textContent).toContain('The next next build or next dev starts without a cache.')
+    expect(page.textContent).not.toContain('`')
+  })
+
+  it('leaves a name with a single backtick in it as it is', async () => {
+    const item = get('k2')
+    const page = await open({ ...item, details: { ...item.details, cost: 'odd`name goes.' } })
+    expect(page.textContent).toContain('odd`name goes.')
+  })
+
+  it('offers to keep it, to exclude it, and to leave its project alone', async () => {
     const page = await open(get('b1'))
     expect(choices(page)).toEqual([])
     await press('Keep')
-    expect(choices(page)).toEqual([
-      'Keep it, unless something about it changes',
-      'Never mention this again',
-      'Never mention anything in silakbo',
-      'Never look for this kind of thing',
-    ])
-    await press('Keep it, unless something about it changes')
     expect(store.keep).toHaveBeenCalledWith([get('b1')])
-    await press('Never mention anything in silakbo')
+    await press('Exclude…')
+    expect(choices(page)).toEqual([
+      'Exclude this from scans',
+      'Exclude everything in silakbo',
+      'Exclude all of “Developer artifacts”',
+    ])
+    await press('Exclude everything in silakbo')
     expect(store.ignore).toHaveBeenCalledWith(get('b1'), 'origin')
+    expect(choices(page)).toEqual([])
     expect(store.quarantine).not.toHaveBeenCalled()
   })
 
-  it('starts afresh for every opening, whichever way the last one ended', async () => {
+  it('leaves the choices first on Escape, then the details', async () => {
     const page = await open(get('b1'))
-    await press('Keep')
-    await open(get('b2'))
-    expect(choices(page)).toEqual([])
-    await press('Keep')
-    await open(null)
-    await open(get('b2'))
-    expect(choices(page)).toEqual([])
-    expect(control('Keep').getAttribute('aria-expanded')).toBe('false')
-  })
-
-  it('leaves the choices first on Escape, then the page', async () => {
-    const page = await open(get('b1'))
-    await press('Keep')
+    await press('Exclude…')
     await key('Escape')
     expect(choices(page)).toEqual([])
     expect(store.openDetail).not.toHaveBeenCalled()
@@ -61,8 +73,16 @@ describe('the page of one finding', () => {
     expect(store.openDetail).toHaveBeenCalledWith(null)
   })
 
-  it('cannot put away what is protected', async () => {
-    await open(get('t2'))
-    expect((control('Put in the Drawer…') as HTMLButtonElement).disabled).toBe(true)
+  it('does not carry the choices of one finding over to the next', async () => {
+    const page = await open(get('b1'))
+    await press('Exclude…')
+    await open(get('b2'))
+    expect(choices(page)).toEqual([])
+  })
+
+  it('cannot move what is protected, and says why', async () => {
+    const page = await open(get('g3'))
+    expect((control('Move to quarantine…') as HTMLButtonElement).disabled).toBe(true)
+    expect(page.textContent).toContain('There are saved games and mods in here.')
   })
 })

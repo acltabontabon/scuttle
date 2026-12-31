@@ -1,5 +1,5 @@
 /**
- * What a rummage finds on a machine that has been worked on for a few weeks,
+ * What a scan finds on a machine that has been worked on for a few weeks,
  * by one person and a handful of coding agents.
  *
  * Every sentence and shape here is copied from what the core really sends, so
@@ -7,7 +7,7 @@
  * names are made up.
  */
 
-import { indexOf, totalsOf } from '@/features/findings/browse'
+import { indexOf, totalsOf } from '@/features/cleanup/browse'
 import type {
   Candidate,
   Category,
@@ -17,13 +17,15 @@ import type {
   Findings,
   Group,
   Origin,
+  Project,
 } from '@/lib/types'
+import { CATEGORY } from '@/visuals/categories'
 
 const DAY = 86400
 const MB = 1024 ** 2
 const GB = 1024 ** 3
 const now = Math.floor(Date.now() / 1000)
-const HOME = '/Users/rummager'
+const HOME = '/Users/sam'
 
 function reason(kind: string, summary: string, weight: number, risk_floor: Evidence['risk_floor'] = null): Evidence {
   return { kind: { kind }, summary, weight, negative: weight < 0, risk_floor }
@@ -82,7 +84,7 @@ function candidate({ level = 'review', details, ...sketch }: Sketch): Candidate 
 
 // ---- projects ----------------------------------------------------------------
 
-const silakbo: Origin = {
+export const silakbo: Origin = {
   kind: 'project',
   name: 'silakbo',
   path: `${HOME}/Code/silakbo`,
@@ -219,7 +221,7 @@ const SILAKBO = [
   }),
 ]
 
-const worktree: Origin = {
+export const worktree: Origin = {
   kind: 'worktree',
   name: 'silakbo-fix-audio',
   path: `${HOME}/Code/silakbo/.claude/worktrees/fix-audio`,
@@ -313,7 +315,7 @@ const KWENTO = [
       label: 'Next.js build',
       origin: kwento,
       cleanup: 'rebuild',
-      cost: 'The next start or build makes it again.',
+      cost: 'The next `next build` or `next dev` starts without a cache.',
     },
   }),
 ]
@@ -475,7 +477,7 @@ const GHOSTS = [
     id: 'g2',
     display_name: 'com.sublimetext.4',
     size: 512 * MB,
-    remark: 'The app is gone.\n\nThis isn’t.\n\n512 MB, last touched 310 days ago.',
+    remark: 'The application is no longer installed. This stayed behind.\n\n512 MB, last changed 310 days ago.',
     modified_unix: now - 310 * DAY,
     associated_app: 'Sublime Text',
     evidence: [
@@ -531,7 +533,7 @@ const INSTALLERS = [
     path: `${HOME}/Downloads/Google Chrome.dmg`,
     size: 212 * MB,
     modified_unix: now - 184 * DAY,
-    remark: 'Google Chrome is already installed.\n\nThis arrived 184 days ago.',
+    remark: 'Google Chrome is already installed.\n\nThe installer is 184 days old.',
     evidence: [
       reason('INSTALLER_FORMAT', 'A .dmg installer package', 30),
       reason('INSTALLED_APP_SUPERSEDES', 'Google Chrome is already installed', 45),
@@ -549,7 +551,7 @@ const INSTALLERS = [
     path: `${HOME}/Downloads/Chrome (4).dmg`,
     size: 208 * MB,
     modified_unix: now - 190 * DAY,
-    remark: 'You downloaded this 5 times.\n\nScuttle counted twice to be sure.',
+    remark: 'There are 5 copies of this. This is the newest.',
     evidence: [
       reason('INSTALLER_FORMAT', 'A .dmg installer package', 30),
       reason('NEWER_INSTALLER_PRESENT', 'A newer copy exists: Google Chrome.dmg', 35),
@@ -568,7 +570,7 @@ const SCREENSHOTS = [
     path: `${HOME}/Desktop/Screenshot 2026-03-08 at 16.41.22.png`,
     size: 85 * MB,
     modified_unix: now - 208 * DAY,
-    remark: '18 screenshots.\n\nAll the same thing.\n\nRough afternoon?',
+    remark: '18 screenshots that look nearly the same, all taken within one day.',
     evidence: [
       reason('NEAR_DUPLICATE_IMAGE', '18 images here look nearly identical', 30, 'moderate'),
       reason('SCREENSHOT_NAME_PATTERN', 'Named like a screenshot (screenshot)', 25, 'moderate'),
@@ -594,7 +596,7 @@ const COPIES = [
     path: `${HOME}/Downloads/archive/quarterly-report.pdf`,
     size: 84 * MB,
     modified_unix: now - 190 * DAY,
-    remark: 'There are 3 of these.\n\nSpread across 3 folders. 84 MB of it is repetition.',
+    remark: 'There are 3 of these.\n\nThey are in 3 folders. Keeping one would free 84 MB.',
     evidence: [reason('EXACT_DUPLICATE', '2 other byte-identical copies exist', 50), reason('UNTOUCHED_FOR', 'Untouched for 190 days', 9)],
     assessment: { impact: 'personal_file', eligibility: 'by_choice', cautions: [], blocked: null },
     group: [
@@ -617,7 +619,7 @@ const HEAVY = [
     size: 18.7 * GB,
     risk: 'high',
     modified_unix: now - 334 * DAY,
-    remark: '18.7 GB, last touched 334 days ago.\n\nScuttle isn’t calling this junk. But that’s a lot of storage.',
+    remark: '18.7 GB, last changed 334 days ago.\n\nBeing large does not make it unnecessary. It is listed because of the space it takes.',
     evidence: [reason('LARGE_SIZE', '18.7 GB on disk', 10), reason('UNTOUCHED_FOR', 'Untouched for 334 days', 16)],
     assessment: { impact: 'personal_file', eligibility: 'by_choice', cautions: [], blocked: null },
   }),
@@ -631,7 +633,7 @@ const ODDMENTS = [
     display_name: 'vendor-dump-2019',
     size: 900 * MB,
     modified_unix: now - 612 * DAY,
-    remark: '900 MB, untouched for 612 days.\n\nScuttle has no idea what this is.\n\nYou decide.',
+    remark: '900 MB, unchanged for 612 days.\n\nScuttle could not tell what this belongs to, so the decision is yours.',
     evidence: [
       reason('UNCLASSIFIED', 'Scuttle is not sure what this is: nothing installed claims this folder', 0, 'moderate'),
       reason('UNTOUCHED_FOR', 'Untouched for 612 days', 25),
@@ -645,21 +647,9 @@ const ODDMENTS = [
   }),
 ]
 
-const TITLE: Record<Category, string> = {
-  developer_debris: 'Developer builds',
-  dev_caches: 'Development caches',
-  agent_leftovers: 'AI development leftovers',
-  game_dev: 'Game development',
-  games: 'Uninstalled games',
-  ghosts: 'Application leftovers',
-  caches: 'Application caches',
-  temporary: 'Temporary files',
-  installers: 'Installers and archives',
-  copies: 'Duplicates',
-  screenshots: 'Screenshots',
-  heavy_strays: 'Large files',
-  oddments: 'Other findings',
-}
+const TITLE = Object.fromEntries(
+  Object.entries(CATEGORY).map(([category, { title }]) => [category, title]),
+) as Record<Category, string>
 
 const REBUILD = 'After removing a build, the next one starts from the beginning.'
 const CACHE = 'The next build or check takes a little longer while caches fill up again.'
@@ -701,9 +691,74 @@ function arrange(groups: Group[]): Pick<Findings, 'groups' | 'categories' | 'tot
   }
 }
 
+// ---- projects nothing or little was found in ------------------------------------
+
+const tindahan: Origin = {
+  kind: 'project',
+  name: 'tindahan',
+  path: `${HOME}/Code/tindahan`,
+  detail: 'Turborepo, Next.js and TypeScript project',
+  active: false,
+  last_active_unix: now - 47 * DAY,
+}
+const TINDAHAN = [
+  candidate({
+    ...build,
+    id: 'm1',
+    level: 'recommended',
+    display_name: 'tindahan: installed packages',
+    path: `${HOME}/Code/tindahan/node_modules`,
+    size: 2.9 * GB,
+    modified_unix: now - 49 * DAY,
+    evidence: [
+      reason('GENERATED_BY', 'Installed by pnpm: it carries its own record of what is in it', 55),
+      reason('REBUILDABLE_FROM', 'Can be installed again: pnpm-lock.yaml is still there', 25),
+      reason('PROJECT_INACTIVE', 'Nothing in the project has changed for 47 days', 20),
+    ],
+    assessment: { impact: 'redownloadable', eligibility: 'suggested', cautions: [], blocked: null },
+    details: { label: 'Installed packages', origin: tindahan, cleanup: 'download', cost: 'pnpm install brings it back, from its own store where it can.' },
+  }),
+  candidate({
+    ...build,
+    id: 'm2',
+    level: 'recommended',
+    display_name: 'tindahan: Next.js build in apps/web',
+    path: `${HOME}/Code/tindahan/apps/web/.next`,
+    size: 812 * MB,
+    modified_unix: now - 49 * DAY,
+    evidence: [reason('GENERATED_BY', 'Made by Next.js: it carries its build id', 55)],
+    assessment: { impact: 'regenerable', eligibility: 'suggested', cautions: [], blocked: null },
+    details: { label: 'Next.js build in apps/web', origin: tindahan, cleanup: 'rebuild', cost: 'The next start or build makes it again.' },
+  }),
+]
+const codex: Origin = {
+  kind: 'worktree',
+  name: 'kwento-web-7c1e',
+  path: `${HOME}/.codex/worktrees/7c1e/kwento-web`,
+  detail: 'Worktree of kwento-web',
+  active: false,
+  last_active_unix: now - 19 * DAY,
+}
+const CODEX = [
+  candidate({
+    ...build,
+    id: 'x1',
+    level: 'recommended',
+    display_name: 'kwento-web-7c1e: installed packages',
+    path: `${codex.path}/node_modules`,
+    size: 1.1 * GB,
+    modified_unix: now - 19 * DAY,
+    evidence: [reason('GENERATED_BY', 'Installed by npm: it carries its own record of what is in it', 55)],
+    assessment: { impact: 'redownloadable', eligibility: 'suggested', cautions: [], blocked: null },
+    details: { label: 'Installed packages', origin: codex, cleanup: 'download', cost: 'npm install downloads it again.' },
+  }),
+]
+
 const GROUPS = [
   group(SILAKBO, { note: REBUILD }),
   group(WORKTREE, { note: REBUILD }),
+  group(CODEX, { note: DOWNLOAD }),
+  group(TINDAHAN, { note: `${REBUILD} ${DOWNLOAD}` }),
   group(KWENTO, { note: `${REBUILD} ${DOWNLOAD}` }),
   group(LARAWAN, { note: REBUILD, drive: 'Studio' }),
   group(AGENTS, { note: 'Nothing uses these any more.' }),
@@ -718,6 +773,56 @@ const GROUPS = [
   group(ODDMENTS),
 ]
 
+const NOTHING = { count: 0, bytes: 0, at_least: false }
+
+function project(origin: Origin, over: Partial<Project>): Project {
+  const found = GROUPS.find((each) => each.origin?.path === origin.path) ?? null
+  return {
+    id: origin.path!,
+    name: origin.name,
+    path: origin.path!,
+    worktree_of: null,
+    branch: 'main',
+    agent: null,
+    stack: [],
+    modules: 1,
+    repository: true,
+    last_active_unix: origin.last_active_unix,
+    active: origin.active,
+    size: 2 * GB,
+    generated: 0,
+    dependencies: 0,
+    complete: true,
+    open_in: null,
+    busy_with: null,
+    group_id: found?.id ?? null,
+    drive: found?.drive ?? null,
+    totals: found?.totals ?? { recommended: NOTHING, review: NOTHING, noticed: NOTHING, protected: NOTHING },
+    note: found?.note ?? null,
+    ...over,
+  }
+}
+const plain = (name: string, days: number): Origin => ({
+  kind: 'project',
+  name,
+  path: `${HOME}/Code/${name}`,
+  detail: null,
+  active: days < 14,
+  last_active_unix: now - days * DAY,
+})
+
+export const PROJECTS: Project[] = [
+  project(silakbo, { stack: ['Rust', 'Bevy'], size: 49.1 * GB, generated: 47.7 * GB, open_in: 'Zed' }),
+  project(worktree, { stack: ['Rust', 'Bevy'], size: 9.9 * GB, generated: 9.8 * GB, branch: 'fix-audio', worktree_of: silakbo.path, agent: 'Claude Code' }),
+  project(codex, { stack: ['Next.js'], size: 1.2 * GB, dependencies: 1.1 * GB, branch: null, worktree_of: `${HOME}/Code/kwento-web`, agent: 'Codex' }),
+  project(tindahan, { stack: ['Turborepo', 'Next.js', 'TypeScript'], size: 4.3 * GB, generated: 1.1 * GB, dependencies: 2.9 * GB, modules: 6, branch: 'checkout-v2' }),
+  project(kwento, { stack: ['Next.js'], size: 3.4 * GB, generated: 1.3 * GB, dependencies: 1.4 * GB }),
+  project(larawan, { stack: ['Unity'], size: 38 * GB, generated: 16.4 * GB, complete: false }),
+  project(plain('talaan', 3), { stack: ['Tauri', 'React'], size: 1.9 * GB, generated: 1.2 * GB, dependencies: 420 * MB, branch: 'release/1.2' }),
+  project(plain('hanapin', 210), { stack: ['Python'], size: 310 * MB, repository: false, branch: null }),
+  project(plain('site', 12), { stack: ['Astro'], size: 96 * MB, dependencies: 74 * MB }),
+]
+
 export const FINDINGS: Findings = {
   scan_id: 'preview',
   finished_unix: now - 60,
@@ -728,10 +833,12 @@ export const FINDINGS: Findings = {
   has_rummaged: true,
   kind: 'full',
   cancelled: false,
+  duration_ms: 41_800,
+  projects: PROJECTS,
 }
 
 /**
- * The same page after a background check rather than a rummage. A check reads
+ * The same page after a background check rather than a scan. A check reads
  * no file contents, so neither copies nor screenshots can be there: the
  * fixture has to agree, or the preview shows a screen the application never
  * produces.
@@ -746,6 +853,64 @@ export const EMPTY_FINDINGS: Findings = {
   ...FINDINGS,
   ...arrange([]),
   incomplete: [],
+  hiccups: { permission_denied: 0, vanished: 0, unreadable: 0, loops_avoided: 0 },
+  projects: [],
+}
+
+/** Before the first scan. */
+export const NO_FINDINGS: Findings = {
+  ...EMPTY_FINDINGS,
+  scan_id: null,
+  finished_unix: null,
+  files_seen: 0,
+  duration_ms: 0,
+  has_rummaged: false,
 }
 
 export const CANDIDATES: Candidate[] = [...indexOf(GROUPS).values()]
+
+/**
+ * A machine with far too much on it: many projects, long names, deep paths.
+ * For seeing how the lists hold up, and for measuring them.
+ */
+export function manyFindings(projects: number): Findings {
+  const deep = 'packages/internal-tools-and-shared-components/apps/administration-dashboard'
+  const groups: Group[] = []
+  const all: Project[] = []
+  for (let n = 0; n < projects; n += 1) {
+    const origin: Origin = {
+      kind: 'project',
+      name: n % 7 === 0 ? `an-unusually-long-repository-name-that-somebody-chose-${n}` : `project-${n}`,
+      path: `${HOME}/Code/team-${n % 12}/${n % 7 === 0 ? `${deep}/` : ''}project-${n}`,
+      detail: 'Node project',
+      active: n % 3 === 0,
+      last_active_unix: now - (n % 200) * DAY,
+    }
+    const items = Array.from({ length: 6 }, (_, i) =>
+      candidate({
+        ...build,
+        id: `n${n}-${i}`,
+        level: i < 3 ? 'recommended' : 'review',
+        display_name: `${origin.name}: output ${i + 1}`,
+        path: `${origin.path}/dist-${i}`,
+        size: ((n * 7 + i * 13) % 900) * MB + MB,
+        modified_unix: now - ((n + i) % 200) * DAY,
+        assessment: {
+          impact: 'regenerable',
+          eligibility: i < 3 ? 'suggested' : 'by_choice',
+          cautions: [],
+          blocked: null,
+        },
+        details: { label: `Output ${i + 1}`, origin, cleanup: 'rebuild', cost: 'The next build makes it again.' },
+      }),
+    )
+    const made = group(items, { note: REBUILD })
+    groups.push(made)
+    all.push({
+      ...project(origin, { stack: ['Node'], size: 3 * GB, generated: 2 * GB }),
+      group_id: made.id,
+      totals: made.totals,
+    })
+  }
+  return { ...FINDINGS, ...arrange(groups), projects: all }
+}

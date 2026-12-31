@@ -215,6 +215,14 @@ pub trait PlatformService: Send + Sync {
         self.reveal(path)
     }
 
+    /// Open one of Scuttle's own pages in the browser. The address is always
+    /// a constant of the program, which is what the lifetime says.
+    fn open_page(&self, _address: &'static str) -> crate::Result<()> {
+        Err(crate::ScuttleError::Refused(
+            "Scuttle cannot open a browser on this system.".into(),
+        ))
+    }
+
     /// Where quarantined items are held. Must be on the same volume as the
     /// user's home directory so that quarantining is usually a rename.
     fn quarantine_root(&self) -> PathBuf;

@@ -18,14 +18,16 @@ import type {
   Candidate,
   DryRunReport,
   DependencyCacheReport,
+  Drive,
   Findings,
-  HistoryEntry,
   IgnoredEntry,
   MovePlan,
   MoveRequest,
   MoveSnapshot,
   Phase,
+  Profile,
   Progress,
+  ProjectNow,
   PurgeOutcome,
   QuarantineView,
   RemovalProgress,
@@ -33,6 +35,7 @@ import type {
   RootDescription,
   RummageStarted,
   ScanSummary,
+  Session,
   Settings,
   SpaceOverview,
   UpdateSnapshot,
@@ -44,7 +47,7 @@ const EVENTS = {
   found: 'scuttle://found',
   done: 'scuttle://done',
   move: 'scuttle://move',
-  /** How far removing things from the drawer for good has come. */
+  /** How far removing things for good has come. */
   removal: 'scuttle://removal',
   background: 'scuttle://background',
   /** The whole state of updating, sent whole whenever any of it changes. */
@@ -52,6 +55,8 @@ const EVENTS = {
   /** Something the tray asked the window to do. */
   intent: 'scuttle://intent',
 } as const
+
+export type WebPage = 'website' | 'source' | 'license' | 'issues'
 
 /** How much to stop mentioning: one thing, or everything it belongs to. */
 export type IgnoreScope = 'path' | 'app' | 'category' | 'origin'
@@ -77,15 +82,22 @@ export const api = {
   /** The system's own folder picker. Null when nothing was chosen. */
   chooseFolder: () => invoke<string | null>('choose_folder'),
   /** Looks where Settings says; there is no other way to choose a place. */
-  rummage: () => invoke<RummageStarted>('rummage'),
+  scan: () => invoke<RummageStarted>('rummage'),
+  cancelScan: () => invoke<boolean>('cancel_rummage'),
 
-  cancelRummage: () => invoke<boolean>('cancel_rummage'),
-
-  findings: () => invoke<Findings>('findings'),
+  /** What the last scan found, all of it or what a profile covers. */
+  findings: (profile?: Profile) => invoke<Findings>('findings', { profile: profile ?? null }),
   finding: (id: string) => invoke<Candidate>('finding', { id }),
 
+  drives: () => invoke<Drive[]>('drives'),
+  /** Asked when a project is opened: what is running in it at this moment. */
+  projectNow: (id: string) => invoke<ProjectNow>('project_now', { id }),
+  revealProject: (id: string) => invoke<void>('reveal_project', { id }),
+  /** Leave everything in a project alone from now on. Undone in Settings. */
+  excludeProject: (id: string) => invoke<void>('exclude_project', { id }),
+
   /**
-   * Start moving findings into the drawer. Returns as soon as the work has
+   * Start moving findings into quarantine. Returns as soon as the work has
    * been handed to a worker; progress arrives on the move channel, and
    * `moveStatus` tells a listener that missed it where things stand.
    *
@@ -112,10 +124,12 @@ export const api = {
   refreshFindings: (ids: string[]) => invoke<Candidate[]>('refresh_findings', { ids }),
   quarantineList: () => invoke<QuarantineView>('quarantine_list'),
   restore: (ids: string[]) => invoke<PutBack[]>('restore', { ids }),
+  /** Everything one cleanup moved that is still in quarantine. */
+  restoreSession: (id: string) => invoke<PutBack[]>('restore_session', { id }),
   /**
-   * Remove things in the drawer for good. This is the only call that gives
-   * disk space back — moving into the drawer is a move. It takes exactly what
-   * somebody was shown and confirmed, never "everything".
+   * Remove things from quarantine for good. This is the only call that gives
+   * disk space back: quarantining is a move. It takes exactly what somebody
+   * was shown and confirmed, never "everything".
    */
   removePermanently: (ids: string[]) => invoke<PurgeOutcome>('remove_permanently', { ids }),
 
@@ -130,12 +144,22 @@ export const api = {
   reveal: (id: string, origin = false) => invoke<void>('reveal', { id, origin }),
   revealQuarantined: (id: string) => invoke<void>('reveal_quarantined', { id }),
   revealQuarantineRoot: () => invoke<void>('reveal_quarantine_root'),
+  /** One of Scuttle's own pages, in the browser. The core knows the address. */
+  openPage: (page: WebPage) => invoke<void>('open_page', { page }),
 
   space: () => invoke<SpaceOverview>('space'),
   settings: () => invoke<Settings>('settings'),
   saveSettings: (settings: Settings) => invoke<Settings>('save_settings', { settings }),
   suggestedRoots: () => invoke<RootDescription[]>('suggested_roots'),
-  history: () => invoke<HistoryEntry[]>('history'),
+  sessions: () => invoke<Session[]>('sessions'),
+  clearHistory: () => invoke<void>('clear_history'),
+  /** Forget what scans found. Quarantine, settings and exclusions stay. */
+  clearScans: () => invoke<void>('clear_scans'),
+  /**
+   * A number that changes when another program, which is to say the command
+   * line, wrote to Scuttle's database.
+   */
+  dataVersion: () => invoke<number>('data_version'),
   dryRun: () => invoke<DryRunReport>('dry_run'),
   about: () =>
     invoke<{
@@ -181,7 +205,7 @@ export const api = {
   dismissUpdate: () => invoke<UpdateSnapshot>('dismiss_update'),
 }
 
-/** Subscribe to things being removed from the drawer for good. */
+/** Subscribe to things being removed for good. */
 export async function watchRemovals(
   onProgress: (progress: RemovalProgress) => void,
 ): Promise<UnlistenFn> {
@@ -217,8 +241,8 @@ export async function watchIntents(onIntent: (intent: Intent) => void): Promise<
   })
 }
 
-/** Subscribe to a whole rummage. Returns a single unsubscribe function. */
-export async function watchRummage(handlers: {
+/** Subscribe to a whole scan. Returns a single unsubscribe function. */
+export async function watchScan(handlers: {
   onPhase?: (phase: Phase, scanId: string) => void
   onProgress?: (progress: Progress, scanId: string) => void
   onFound?: (candidate: Candidate, scanId: string) => void

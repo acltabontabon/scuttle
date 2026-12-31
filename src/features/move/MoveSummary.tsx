@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useStore } from '@/app/store'
+import { Button } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import type { FindingResult, MoveSnapshot } from '@/lib/types'
 import { adviceFor, describeReport, diagnostics, issueLine, technicalLine } from './phrasing'
+import { MoveTrack } from './MoveStatus'
 import { isTerminal, trackFor } from './progress'
 
 import styles from './Move.module.css'
@@ -61,7 +63,7 @@ export function MoveSummary() {
       ref={panel}
       className={styles.panel}
       role="dialog"
-      aria-label="Moving to the Drawer, details"
+      aria-label="Move to quarantine, details"
       tabIndex={-1}
     >
       {moving || !isTerminal(snapshot.phase) ? (
@@ -81,9 +83,9 @@ export function MoveSummary() {
             setMoveDetailsOpen(false)
             void reviewAgain(ids)
           }}
-          onDrawer={() => {
+          onQuarantine={() => {
             setMoveDetailsOpen(false)
-            go({ name: 'drawer' })
+            go({ name: 'quarantine' })
           }}
           onRemove={(ids) => {
             setMoveDetailsOpen(false)
@@ -100,22 +102,22 @@ function Running({ snapshot, onCancel }: { snapshot: MoveSnapshot; onCancel: () 
   const track = trackFor(snapshot)
   return (
     <>
-      <p className={styles.panelHead}>{track.label}</p>
-      {snapshot.label && <p className={styles.panelSub}>{snapshot.label}</p>}
+      <div>
+        <p className={styles.headline}>{track.label}</p>
+        {snapshot.label && <p className={styles.sub}>{snapshot.label}</p>}
+      </div>
+      <MoveTrack snapshot={snapshot} />
       <dl className={styles.counts}>
         <Count label="Moved" value={snapshot.moved} />
         <Count label="Skipped" value={snapshot.skipped} />
         <Count label="Failed" value={snapshot.failed} />
       </dl>
-      <p className={styles.footnote}>
-        Nothing is deleted. Everything that moves is kept in the Drawer until you remove it for
-        good.
-      </p>
+      <p className={styles.note}>Nothing is deleted. Everything that moves can be restored.</p>
       {snapshot.phase !== 'finalizing' && (
-        <div className={styles.panelActions}>
-          <button className={styles.textButton} onClick={onCancel} disabled={snapshot.cancelling}>
-            {snapshot.cancelling ? 'Stopping…' : 'Cancel'}
-          </button>
+        <div className={styles.actions}>
+          <Button onClick={onCancel} disabled={snapshot.cancelling}>
+            {snapshot.cancelling ? 'Stopping…' : 'Stop'}
+          </Button>
         </div>
       )}
     </>
@@ -137,7 +139,7 @@ function Finished({
   onCopy,
   onRetry,
   onReview,
-  onDrawer,
+  onQuarantine,
   onRemove,
   onDismiss,
 }: {
@@ -146,7 +148,7 @@ function Finished({
   onCopy: () => void
   onRetry: () => void
   onReview: (ids: string[]) => void
-  onDrawer: () => void
+  onQuarantine: () => void
   onRemove: (ids: string[]) => void
   onDismiss: () => void
 }) {
@@ -157,7 +159,7 @@ function Finished({
 
   return (
     <>
-      <p className={styles.panelHead}>{outcome.headline}</p>
+      <p className={styles.headline}>{outcome.headline}</p>
 
       {worth.length > 0 && (
         <ul className={styles.findings}>
@@ -169,39 +171,25 @@ function Finished({
       )}
 
       {report.moved_files > 0 && (
-        <p className={styles.footnote}>
-          Moved is not freed: {bytes(report.moved_bytes)} is in the Drawer, and that space comes back
-          when you remove it for good.
+        <p className={styles.note}>
+          {bytes(report.moved_bytes)} is in quarantine and still takes up that space. It is free
+          again once you remove it permanently.
         </p>
       )}
 
-      <div className={styles.panelActions}>
-        {outcome.retryIds.length > 0 && (
-          <button className={styles.textButton} onClick={onRetry}>
-            Try the rest again
-          </button>
-        )}
+      <div className={styles.actions}>
+        {outcome.retryIds.length > 0 && <Button onClick={onRetry}>Try the rest again</Button>}
         {outcome.reviewIds.length > 0 && (
-          <button className={styles.textButton} onClick={() => onReview(outcome.reviewIds)}>
-            Review again
-          </button>
+          <Button onClick={() => onReview(outcome.reviewIds)}>Review again</Button>
         )}
-        {held.length > 0 && (
-          <button className={styles.textButton} onClick={() => onRemove(held)}>
-            Get the space back…
-          </button>
-        )}
-        {report.moved_files > 0 && (
-          <button className={styles.textButton} onClick={onDrawer}>
-            Open the Drawer
-          </button>
-        )}
-        <button className={styles.textButton} onClick={onCopy}>
+        {held.length > 0 && <Button onClick={() => onRemove(held)}>Free the space…</Button>}
+        {report.moved_files > 0 && <Button onClick={onQuarantine}>Open quarantine</Button>}
+        <Button kind="plain" onClick={onCopy}>
           {copied ? 'Copied' : 'Copy details'}
-        </button>
-        <button className={styles.textButton} data-quiet="" onClick={onDismiss}>
+        </Button>
+        <Button kind="plain" onClick={onDismiss}>
           Dismiss
-        </button>
+        </Button>
       </div>
     </>
   )
@@ -209,10 +197,10 @@ function Finished({
 
 function FindingRow({ finding }: { finding: FindingResult }) {
   return (
-    <li className={styles.finding}>
+    <li>
       <p className={styles.findingName}>
         <span>{finding.display_name}</span>
-        <span className={styles.findingCounts}>
+        <span>
           {finding.moved.toLocaleString('en-US')} moved
           {finding.skipped > 0 && ` · ${finding.skipped.toLocaleString('en-US')} skipped`}
           {finding.failed > 0 && ` · ${finding.failed.toLocaleString('en-US')} failed`}
@@ -220,12 +208,13 @@ function FindingRow({ finding }: { finding: FindingResult }) {
       </p>
       {finding.refusal && <p className={styles.issue}>{finding.refusal.message}</p>}
       {finding.issues.map((group) => (
-        <div className={styles.issueBlock} key={`${group.kind}-${group.phase}-${group.os_code ?? 'x'}`}>
-          <p className={styles.issue}>{issueLine(group, finding)}</p>
-          <p className={styles.advice}>{adviceFor(group.next_step)}</p>
-          <p className={styles.technical}>
+        <div key={`${group.kind}-${group.phase}-${group.os_code ?? 'x'}`}>
+          <p className={styles.issue}>
+            {issueLine(group, finding)} {adviceFor(group.next_step)}
+          </p>
+          <p className={`${styles.technical} selectable`}>
             {technicalLine(group)}
-            {group.samples.length > 0 && ` · e.g. ${group.samples.join(', ')}`}
+            {group.samples.length > 0 && ` · for example ${group.samples.join(', ')}`}
           </p>
         </div>
       ))}

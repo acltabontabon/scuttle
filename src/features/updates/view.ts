@@ -37,7 +37,7 @@ export interface Track {
   fraction: number
 }
 
-// ---- the header chip ------------------------------------------------------
+// ---- the line in the sidebar ------------------------------------------------------
 
 export interface Chip {
   text: string
@@ -48,7 +48,7 @@ export interface Chip {
 }
 
 /**
- * The subtle notice in the header, or nothing.
+ * The line in the sidebar, or nothing.
  *
  * Nothing is the usual answer. It appears for an update nobody has waved away
  * yet, for anything in motion (a download the person asked for, an install),

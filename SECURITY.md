@@ -29,6 +29,8 @@ Treat these as security issues:
 - **Data leaving the machine.** Scuttle's only network code is the update check;
   any path by which file contents, paths or metadata could leave the machine is a
   serious bug.
+- **Getting around the question.** Any argument, environment variable or input
+  that makes the command line move files without somebody agreeing at a terminal.
 - **Privacy in logs.** Full filesystem paths appearing in logs at normal
   levels. Paths identify people, projects and clients.
 
@@ -47,16 +49,20 @@ These hold across releases, and breaking one is a vulnerability:
 2. Every destructive operation re-checks the live filesystem after the scan, for
    each thing right before it moves: existence, type, size, modification time,
    what is inside, protected rules, containment, links, what somebody decided to
-   keep, and whether a program is using it. What a build tool made is recognised
+   keep, and whether a program is using it. What a build tool made is recognized
    again from the beginning.
-3. Deletion is never a side effect. Findings move to the Drawer; if they cannot,
+3. Deletion is never a side effect. Findings move to quarantine; if they cannot,
    they stay where they are. Permanent removal requires a separate, explicit
    request, or the retention window closing.
 4. Restore never overwrites.
 5. Scuttle's only network request is the update check (and the download an
    update is chosen for), to GitHub Releases over HTTPS. It sends nothing about
    the machine's files, and it can be turned off.
-6. Nothing downloaded is run unless its signature verifies against the key
+6. The command line has no weaker rules than the window. It moves only what is
+   recommended, only after an answer typed at a terminal, and removes nothing
+   permanently. (A program that runs as the user and imitates a terminal is outside
+   of this; see [`docs/cli.md`](docs/cli.md#scripts-and-coding-agents).)
+7. Nothing downloaded is run unless its signature verifies against the key
    compiled into the application, and installing never starts while a file
    operation is running.
 

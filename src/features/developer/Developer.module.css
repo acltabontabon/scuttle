@@ -1,0 +1,121 @@
+.cols {
+  --cols: 15px minmax(0, 1fr) 100px 92px 92px 96px 26px;
+}
+[data-aside] .cols {
+  --cols: 15px minmax(0, 1fr) 84px 92px 26px;
+}
+[data-aside] .optional {
+  display: none !important;
+}
+@media (max-width: 980px) {
+  .cols {
+    --cols: 15px minmax(0, 1fr) 84px 92px 26px;
+  }
+  .optional {
+    display: none !important;
+  }
+}
+.end {
+  justify-self: end;
+}
+
+/* A dot, so that a column of dates shows at a glance where work is going on. */
+.active::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 99px;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+
+.open {
+  padding: var(--s3) var(--s5) var(--s4) 62px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+.open > * + * {
+  margin-top: var(--s3);
+}
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s4);
+  color: var(--text-2);
+  font-size: var(--t-small);
+}
+.about span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.path {
+  font-family: var(--mono);
+  font-size: var(--t-micro);
+  overflow-wrap: anywhere;
+}
+
+.parts {
+  display: flex;
+  height: 6px;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.parts span {
+  min-width: 2px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s5);
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: var(--t-small);
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+}
+.own { background: var(--bar-used); }
+.dependencies { background: var(--bar-review); }
+.generated { background: var(--bar-recommended); }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.quiet {
+  color: var(--text-3);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+
+.section {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  padding: var(--s5) var(--s5) var(--s2);
+  border-bottom: 1px solid var(--line);
+}
+.section h2 {
+  font-weight: 600;
+}
+.section p {
+  color: var(--text-3);
+  font-size: var(--t-small);
+}
+.promise {
+  padding: var(--s3) var(--s5) var(--s2);
+}

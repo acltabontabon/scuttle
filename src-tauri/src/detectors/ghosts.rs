@@ -229,7 +229,7 @@ impl GhostDetector {
         }
 
         sink.emit(finding.saying(format!(
-            "{}, untouched for {idle_days} days.\n\nScuttle has no idea what this is.\n\nYou decide.",
+            "{}, unchanged for {idle_days} days.\n\nScuttle could not tell what this belongs to, so the decision is yours.",
             human_bytes(profile.bytes)
         )));
     }
@@ -251,7 +251,7 @@ impl Detector for GhostDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Seeing what removed applications left behind"
+        "Checking for leftovers of removed applications"
     }
 
     fn probe(&mut self, ctx: &ScanContext, sink: &mut dyn CandidateSink) {
@@ -285,10 +285,10 @@ fn ghost_remark(display: &str, profile: &ContentProfile, idle_days: u32) -> Stri
     let size = human_bytes(profile.bytes);
     if profile.save_data > 0 {
         return format!(
-            "{display} is gone, but this is not only leftovers.\n\nThere is something in here that looks like saved progress. Scuttle will not suggest removing it."
+            "{display} is no longer installed, but this is more than leftovers.\n\nSome of it looks like saved progress, so Scuttle does not suggest removing it."
         );
     }
-    format!("The app is gone.\n\nThis isn't.\n\n{size}, last touched {idle_days} days ago.")
+    format!("The application is no longer installed. This stayed behind.\n\n{size}, last changed {idle_days} days ago.")
 }
 
 #[cfg(test)]
@@ -484,7 +484,7 @@ mod tests {
             .evidence
             .iter()
             .any(|e| matches!(e.kind, EvidenceKind::Unclassified { .. })));
-        assert!(c.remark.as_ref().unwrap().contains("no idea"));
+        assert!(c.remark.as_ref().unwrap().contains("could not tell"));
         assert_ne!(c.recommended_action, RecommendedAction::Quarantine);
     }
 

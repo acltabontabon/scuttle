@@ -26,7 +26,7 @@ pub mod walk;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ use crate::kept::Kept;
 use crate::model::{Category, CleanupCandidate, GroupMember, Risk, StateFingerprint, TargetKind};
 use crate::platform::{AppIndex, PlatformService, Processes, Surroundings};
 use crate::safety::{paths, ProtectedPaths};
+use crate::workshop::Project;
 
 pub use contents::{ContentProfile, DirectoryIndex};
 pub use walk::{FileEntry, Step, WalkOptions};
@@ -173,6 +174,7 @@ struct Notes {
     incomplete: Vec<String>,
     outlying: Vec<PathBuf>,
     build_folders: Vec<PathBuf>,
+    projects: Vec<Project>,
     area: Option<String>,
 }
 
@@ -200,6 +202,7 @@ pub struct ScanContext {
     cancel: Arc<AtomicBool>,
     /// Folders measured so far, shared between detectors.
     pub measurements: measure::Measurements,
+    projects_found: AtomicU64,
     notes: std::sync::Mutex<Notes>,
     /// Directory profiles gathered during the shared traversal. Set once, by
     /// the scanner, between the walk and the probe phase.
@@ -261,6 +264,7 @@ impl ScanContext {
             began_ns,
             cancel,
             measurements: Default::default(),
+            projects_found: Default::default(),
             notes: Default::default(),
             directories: std::sync::OnceLock::new(),
         }
@@ -317,6 +321,16 @@ impl ScanContext {
     /// into.
     pub fn note_build_folder(&self, folder: &std::path::Path) {
         self.notes().build_folders.push(folder.to_path_buf());
+    }
+
+    /// How many projects there are to go through.
+    pub fn note_projects_found(&self, count: u64) {
+        self.projects_found.store(count, Ordering::Relaxed);
+    }
+
+    /// One project, measured.
+    pub fn note_project(&self, project: Project) {
+        self.notes().projects.push(project);
     }
 
     /// What is being looked at right now, for the progress line.
@@ -551,6 +565,10 @@ pub struct Progress {
     pub files_seen: u64,
     pub bytes_seen: u64,
     pub candidates_found: u64,
+    /// Everything found so far that could be freed, each byte once.
+    pub reclaimable_bytes: u64,
+    pub projects_found: u64,
+    pub elapsed_ms: u64,
     pub current_area: String,
 }
 
@@ -649,10 +667,16 @@ struct GuardedSink<'a> {
     held_back: Vec<(String, CleanupCandidate)>,
     /// Decisions that no longer answer the question.
     moot: Vec<String>,
+    tally: &'a Tally,
 }
 
 impl<'a> GuardedSink<'a> {
-    fn new(ctx: &'a ScanContext, observer: &'a dyn ScanObserver, scan_id: &'a str) -> Self {
+    fn new(
+        ctx: &'a ScanContext,
+        observer: &'a dyn ScanObserver,
+        scan_id: &'a str,
+        tally: &'a Tally,
+    ) -> Self {
         GuardedSink {
             ctx,
             observer,
@@ -663,7 +687,29 @@ impl<'a> GuardedSink<'a> {
             issued: 0,
             held_back: Vec::new(),
             moot: Vec::new(),
+            tally,
         }
+    }
+
+    fn count_into(&self, progress: &mut Progress) {
+        self.tally_up();
+        let (found, bytes) = *self.tally.lock().unwrap_or_else(|e| e.into_inner());
+        progress.candidates_found = found;
+        progress.reclaimable_bytes = bytes;
+        progress.projects_found = self.ctx.projects_found.load(Ordering::Relaxed);
+    }
+
+    /// Bring the running figure up to date. Findings lie inside each other, so
+    /// it is worked out from all of them rather than added to.
+    fn tally_up(&self) {
+        let worth = self.candidates.iter().filter(|c| {
+            c.assessment.eligibility != crate::safety::assess::Eligibility::Blocked
+                && !crate::results::only_noticed(c)
+        });
+        *self.tally.lock().unwrap_or_else(|e| e.into_inner()) = (
+            self.candidates.len() as u64,
+            crate::accounting::union_bytes(worth),
+        );
     }
 
     /// Is this out of bounds, whatever was found there? For a set that is
@@ -900,6 +946,12 @@ impl GuardedSink<'_> {
             .push(self.candidates.len());
         self.observer.candidate(&candidate);
         self.candidates.push(candidate);
+        // Often enough to watch, seldom enough that thousands of findings do
+        // not each add up all the others.
+        let count = self.candidates.len();
+        if count < 64 || count.is_multiple_of(64) {
+            self.tally_up();
+        }
     }
 }
 
@@ -969,9 +1021,16 @@ pub struct ScanOutcome {
     /// [`ScanContext::note_outlying`].
     pub outlying: Vec<PathBuf>,
     pub build_folders: Vec<PathBuf>,
+    /// Every project that was gone through, whether or not anything in it can
+    /// go.
+    pub projects: Vec<Project>,
     /// Decisions to keep something that news about it has overtaken.
     pub moot: Vec<String>,
 }
+
+/// How many findings there are so far, and what they add up to. Shared with the
+/// thread that reports progress, which cannot look into the sink.
+type Tally = std::sync::Mutex<(u64, u64)>;
 
 /// Keep the progress line honest while a detector works on its own: show what
 /// it is looking at and how many files it has been through.
@@ -979,9 +1038,11 @@ fn with_progress(
     ctx: &ScanContext,
     observer: &dyn ScanObserver,
     progress: &mut Progress,
+    tally: &Tally,
     work: impl FnOnce(&mut Progress),
 ) {
     let done = AtomicBool::new(false);
+    let began = std::time::Instant::now();
     let before = progress.clone();
     std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
@@ -990,6 +1051,7 @@ fn with_progress(
                 std::thread::park_timeout(PROGRESS_INTERVAL * 2);
                 let area = ctx.notes().area.clone();
                 let files = ctx.measurements.seen.files.load(Ordering::Relaxed);
+                let (found, bytes) = *tally.lock().unwrap_or_else(|e| e.into_inner());
                 if done.load(Ordering::Relaxed) || last == (files, area.clone()) {
                     continue;
                 }
@@ -997,7 +1059,10 @@ fn with_progress(
                     files_seen: before.files_seen + files,
                     bytes_seen: before.bytes_seen
                         + ctx.measurements.seen.bytes.load(Ordering::Relaxed),
-                    candidates_found: before.candidates_found,
+                    candidates_found: found,
+                    reclaimable_bytes: bytes,
+                    projects_found: ctx.projects_found.load(Ordering::Relaxed),
+                    elapsed_ms: before.elapsed_ms + began.elapsed().as_millis() as u64,
                     current_area: area.clone().unwrap_or_else(|| before.current_area.clone()),
                 });
                 last = (files, area);
@@ -1026,13 +1091,17 @@ pub fn run(
         files_seen: 0,
         bytes_seen: 0,
         candidates_found: 0,
+        reclaimable_bytes: 0,
+        projects_found: 0,
+        elapsed_ms: 0,
         current_area: String::new(),
     };
+    let tally = Tally::default();
 
     observer.phase(Phase::Preparing);
     detectors.retain(|d| d.enabled(ctx));
 
-    let mut sink = GuardedSink::new(ctx, observer, scan_id);
+    let mut sink = GuardedSink::new(ctx, observer, scan_id, &tally);
     let mut cancelled = false;
     let mut directories = DirectoryIndex::with_walk_depth(ctx.options.max_depth);
     let walk_started = std::time::Instant::now();
@@ -1088,6 +1157,7 @@ pub fn run(
                 // re-renders the window.
                 if last_report.elapsed() >= PROGRESS_INTERVAL {
                     last_report = std::time::Instant::now();
+                    progress.elapsed_ms = started.elapsed().as_millis() as u64;
                     observer.progress(&progress);
                     if ctx.cancelled() {
                         return Step::Stop;
@@ -1123,9 +1193,10 @@ pub fn run(
             observer.phase(Phase::Examining {
                 note: detector.rummaging_note().to_string(),
             });
-            with_progress(ctx, observer, &mut progress, |progress| {
+            progress.elapsed_ms = started.elapsed().as_millis() as u64;
+            with_progress(ctx, observer, &mut progress, &tally, |progress| {
                 detector.probe(ctx, &mut sink);
-                progress.candidates_found = sink.candidates.len() as u64;
+                sink.count_into(progress);
             });
         }
     }
@@ -1143,9 +1214,10 @@ pub fn run(
             observer.phase(Phase::Considering {
                 note: detector.rummaging_note().to_string(),
             });
-            with_progress(ctx, observer, &mut progress, |progress| {
+            progress.elapsed_ms = started.elapsed().as_millis() as u64;
+            with_progress(ctx, observer, &mut progress, &tally, |progress| {
                 detector.finish(ctx, &mut sink);
-                progress.candidates_found = sink.candidates.len() as u64;
+                sink.count_into(progress);
             });
         }
     }
@@ -1171,7 +1243,7 @@ pub fn run(
     hiccups.add(&notes.hiccups);
     let mut incomplete = notes.incomplete;
     if cancelled {
-        incomplete.insert(0, "The rummage was stopped before it finished".into());
+        incomplete.insert(0, "The scan was stopped before it finished".into());
     }
 
     let summary = ScanSummary {
@@ -1197,6 +1269,7 @@ pub fn run(
         candidates,
         outlying: roots::deduplicate(notes.outlying),
         build_folders: roots::deduplicate(notes.build_folders),
+        projects: notes.projects,
         moot,
     }
 }

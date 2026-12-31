@@ -14,47 +14,52 @@ body,
 }
 
 body {
-  background: var(--paper);
-  color: var(--ink);
+  background: var(--canvas);
+  color: var(--text);
   font-family: var(--sans);
-  font-size: var(--type-body);
-  line-height: var(--leading-normal);
+  font-size: var(--t-body);
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   /* This is a desktop application, not a document. */
   overflow: hidden;
   user-select: none;
+  -webkit-user-select: none;
   cursor: default;
-}
-
-/*
- * The paper has a grain. It is almost invisible and entirely the point:
- * a flat fill reads as a web page, a grained one reads as a surface.
- */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0.4;
-  background-image: radial-gradient(
-      circle at 20% 15%,
-      rgba(217, 154, 43, 0.06),
-      transparent 55%
-    ),
-    radial-gradient(circle at 85% 80%, rgba(93, 125, 99, 0.05), transparent 50%);
 }
 
 h1,
 h2,
 h3,
+h4,
 p,
-figure {
+ul,
+dl,
+dd,
+fieldset {
   margin: 0;
+  padding: 0;
 }
 
-input, select {
+h1,
+h2,
+h3,
+h4 {
+  font-size: inherit;
+  font-weight: 600;
+}
+
+ul {
+  list-style: none;
+}
+
+fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+input,
+select {
   font: inherit;
   color: inherit;
 }
@@ -62,30 +67,40 @@ input, select {
 button {
   font: inherit;
   color: inherit;
+  text-align: inherit;
   background: none;
   border: none;
   padding: 0;
-  cursor: pointer;
+  cursor: default;
+}
+
+summary {
+  cursor: default;
 }
 
 /*
- * Focus is always visible and always the same shape, so keyboard users get a
- * consistent signal rather than whatever each component felt like.
+ * Focus is always visible to whoever uses the keyboard, and always the same
+ * shape. It sits inside whatever clips, so no list ever cuts it off.
  */
+:focus {
+  outline: none;
+}
+
 :focus-visible {
-  outline: 2px solid var(--honey);
-  outline-offset: 3px;
-  border-radius: var(--round-tight);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-small);
 }
 
 ::selection {
-  background: var(--honey-soft);
-  color: var(--ink);
+  background: var(--accent-soft);
+  color: var(--text);
 }
 
 /* Text that is genuinely content can be selected. */
 .selectable {
   user-select: text;
+  -webkit-user-select: text;
   cursor: text;
 }
 
@@ -101,16 +116,14 @@ button {
 }
 
 /*
- * Reduced motion: nothing moves, everything still changes. Transitions are
- * flattened rather than removed, so state changes remain perceptible.
+ * Reduced motion: nothing moves, everything still changes.
  */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }
@@ -118,26 +131,13 @@ button {
 :root[data-motion="still"] *,
 :root[data-motion="still"] *::before,
 :root[data-motion="still"] *::after {
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  animation: none !important;
+  transition: none !important;
 }
 
 /*
- * A hidden window.
- *
- * With background mode on, the window is hidden rather than closed, so the
- * webview is still alive behind the menu bar. Browsers throttle timers and
- * `requestAnimationFrame` for a hidden page, but a running CSS animation can
- * still be composited, so the looping decorative ones are paused outright.
- *
- * `animation-play-state` rather than `animation: none`: pausing holds each
- * animation where it stopped, so showing the window again resumes rather than
- * snapping every element back to its first frame.
- *
- * This is a small saving, honestly small. It does not make a hidden window
- * free — the webview keeps its memory either way, and the measurements in
- * docs/architecture.md say what that costs.
+ * With background mode on the window is hidden rather than closed, and a
+ * running animation would go on being composited behind the menu bar.
  */
 :root[data-window="hidden"] *,
 :root[data-window="hidden"] *::before,
@@ -145,19 +145,24 @@ button {
   animation-play-state: paused !important;
 }
 
-/* Scrollbars, made quiet. */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--ink-ghost);
+  background: var(--line-strong);
+  background-clip: content-box;
   border-radius: 99px;
-  border: 3px solid var(--paper);
+  border: 3px solid transparent;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--ink-faint);
+  background-color: var(--control);
+}
+
+/* While the theme changes. */
+:root[data-switching] * {
+  transition: none !important;
 }

@@ -241,10 +241,7 @@ fn summarise(used: u64, reclaimable: u64, has_findings: bool) -> String {
         return "Scuttle could not read the size of this volume.".to_string();
     }
     if !has_findings {
-        return format!(
-            "{} in use. Nothing rummaged through yet.",
-            human_bytes(used)
-        );
+        return format!("{} in use. Not scanned yet.", human_bytes(used));
     }
     if reclaimable == 0 {
         return format!(
@@ -352,7 +349,7 @@ mod tests {
     #[test]
     fn before_the_first_rummage_no_claims_are_made() {
         let text = summarise(500 * 1024_u64.pow(3), 0, false);
-        assert!(text.contains("Nothing rummaged through yet"));
+        assert!(text.contains("Not scanned yet"));
     }
 
     #[test]
@@ -363,7 +360,7 @@ mod tests {
         let overview = overview(platform.as_ref(), &protected, &store, &|| true).unwrap();
         assert!(overview.has_findings);
         assert!(overview.worth_checking.is_empty());
-        assert!(!overview.summary.contains("Nothing rummaged through yet"));
+        assert!(!overview.summary.contains("Not scanned yet"));
     }
 
     #[test]

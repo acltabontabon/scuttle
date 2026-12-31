@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 20">
-  <!-- Scuttle's own wordmark silhouette, from src/visuals/Mark.tsx. -->
-  <path d="M12 3 C17 3 20 6.4 20 11 L20 14.6 L4 14.6 L4 11 C4 6.4 7 3 12 3 Z" fill="#2b2520"/>
-  <circle cx="9.4" cy="10.2" r="1.9" fill="#d99a2b"/>
-  <circle cx="14.6" cy="10.2" r="1.9" fill="#d99a2b"/>
-  <path d="M4.6 14.6 L1.6 17.8 M8 14.6 L6 18.4 M19.4 14.6 L22.4 17.8 M16 14.6 L18 18.4"
-        stroke="#2b2520" stroke-width="1.7" stroke-linecap="round" fill="none"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><style>path{fill:#0b7a5b}@media(prefers-color-scheme:dark){path{fill:#3ecf9b}}</style><path d="M28 8L28 16L18 16L13 21L13 28L21 34L25 30L39 30L43 34L51 28L51 21L46 16L36 16L36 8L49 8L60 19L60 32L49 40L49 44L42 51L22 51L15 44L15 40L4 32L4 19L15 8ZM11 45L18 51L13 55L13 60L4 60L4 50ZM53 45L46 51L51 55L51 60L60 60L60 50Z"/></svg>

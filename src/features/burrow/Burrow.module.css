@@ -1,134 +1,57 @@
-.burrow {
-  height: 100%;
-  box-sizing: border-box;
+.panel {
   display: flex;
   flex-direction: column;
-  gap: var(--step);
-  padding: var(--step);
-  background: var(--paper-raised);
-  color: var(--ink);
+  gap: var(--s4);
+  height: 100vh;
+  padding: var(--s4);
   overflow: hidden;
-  user-select: none;
+  background: var(--surface);
 }
-
 .head {
-  display: grid;
-  grid-template-columns: 72px 1fr;
-  align-items: center;
-  gap: var(--close);
-}
-
-.creature {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  height: 60px;
-  overflow: hidden;
-  color: var(--ink);
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
 }
-
-/* One peek up out of the burrow, then still. Never repeats on its own. */
-.creature[data-reacting] {
-  animation: peek 0.7s var(--settle) 1;
+.head svg {
+  color: var(--accent-text);
 }
-
-@keyframes peek {
-  0% {
-    transform: translateY(70%);
-  }
-  60% {
-    transform: translateY(-6%);
-  }
-  100% {
-    transform: translateY(0);
-  }
+.figure {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
-
-/* The mascot's resting loops stay off in the burrow: a tray popover is not a
-   place for a creature that breathes forever. */
-.holdStill,
-.holdStill * {
-  animation: none !important;
-}
-
 .line {
-  font-family: var(--serif);
-  font-size: var(--type-read);
-  line-height: var(--leading-normal);
-  color: var(--ink);
+  color: var(--text-2);
+  line-height: 1.45;
 }
-
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 6px var(--close);
-  margin: 0;
-  padding: var(--close) 0;
-  border-top: var(--hair) solid var(--rule);
-  border-bottom: var(--hair) solid var(--rule);
-  font-size: var(--type-small);
+  gap: 7px var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+  font-size: var(--t-small);
 }
-
 .facts dt {
-  color: var(--ink-faint);
+  color: var(--text-3);
 }
-
 .facts dd {
-  margin: 0;
-  color: var(--ink);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-
 .actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--snug);
+  display: grid;
+  gap: var(--s2);
   margin-top: auto;
 }
-
-.row {
+.actions > div {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--snug);
+  gap: var(--s2);
 }
-
 .actions button {
-  padding: 8px var(--close);
-  font-size: var(--type-small);
-  border: var(--hair) solid var(--rule);
-  border-radius: var(--round);
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.actions button:hover:not(:disabled) {
-  border-color: var(--ink-ghost);
-}
-
-.actions button:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.actions button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.actions .primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
-  font-size: var(--type-body);
-}
-
-:root[data-motion='still'] .creature[data-reacting] {
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .creature[data-reacting] {
-    animation: none;
-  }
+  justify-content: center;
 }

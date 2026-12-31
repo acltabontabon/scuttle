@@ -38,7 +38,7 @@ function status(over: Partial<BackgroundStatus> = {}): BackgroundStatus {
     paused_until_unix: 0,
     now_unix: NOW,
     pending_review: null,
-    waiting_because: 'Looked recently.',
+    waiting_because: 'Scanned recently.',
     ...over,
   }
 }
@@ -124,7 +124,7 @@ describe('the words each platform uses for itself', () => {
   })
 })
 
-describe('when an expired drawer item actually goes', () => {
+describe('when something expired is actually removed', () => {
   it('tells someone whose Scuttle keeps running that it does not wait for a restart', () => {
     // The old sentence — "the next time Scuttle starts" — stops being true
     // the moment Scuttle stops quitting when you close the window.
@@ -133,7 +133,7 @@ describe('when an expired drawer item actually goes', () => {
   })
 
   it('is unchanged for everyone else', () => {
-    expect(expiryHint(false)).toBe('Expired items are deleted the next time Scuttle starts.')
+    expect(expiryHint(false)).toBe('Expired items are removed the next time Scuttle starts.')
   })
 
   it('never suggests retention itself changed', () => {
@@ -199,7 +199,7 @@ describe('the standing line', () => {
   })
 
   it('admits when nothing has been looked at yet', () => {
-    expect(standing(status(), NOW)).toMatch(/Nothing looked at yet/)
+    expect(standing(status(), NOW)).toMatch(/No background check yet/)
   })
 })
 

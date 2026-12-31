@@ -56,7 +56,7 @@ impl Detector for DuplicateDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Looking for copies"
+        "Comparing possible duplicates"
     }
 
     fn observe(&mut self, entry: &FileEntry, ctx: &ScanContext) {
@@ -231,12 +231,12 @@ fn remark(copies: usize, reclaimable: u64, identical: &[FileEntry]) -> String {
 
     if distinct_folders == 1 {
         format!(
-            "{opening}\n\nAll in the same folder. {} of it is repetition.",
+            "{opening}\n\nAll in the same folder. Keeping one would free {}.",
             human_bytes(reclaimable)
         )
     } else {
         format!(
-            "{opening}\n\nSpread across {distinct_folders} folders. {} of it is repetition.",
+            "{opening}\n\nThey are in {distinct_folders} folders. Keeping one would free {}.",
             human_bytes(reclaimable)
         )
     }

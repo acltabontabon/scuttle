@@ -11,8 +11,10 @@
 //!   React never calls into Rust per file.
 
 pub(crate) mod dry_run;
+mod lock;
 mod moves;
 mod organization;
+pub(crate) mod overview;
 mod state;
 mod updates;
 mod upkeep;
@@ -22,6 +24,7 @@ pub use moves::{
     CautionGroup, FindingResult, FindingStatus, KeepChoice, MovePhase, MovePlan, MoveReport,
     MoveRequest, MoveSink, MoveSnapshot, PlannedItem, PlannedShape, PlannedStatus, Refusal, Unit,
 };
+pub use overview::{DriveView, ProjectNow, ProjectView};
 pub use state::{
     AppState, DependencyCacheInspection, InstallLease, Operation, OperationGuard, Priority,
 };
@@ -33,9 +36,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
 use crate::model::CleanupCandidate;
+use crate::profiles::Profile;
 use crate::scanning::{roots, HiccupSummary, Phase, Progress, ScanSummary};
 use crate::space::SpaceOverview;
-use crate::storage::{HistoryEntry, QuarantineRecord, Settings};
+use crate::storage::{QuarantineRecord, Settings};
 use crate::{Result, ScuttleError};
 
 /// Event names. Kept in one place so the TypeScript side can mirror them.
@@ -81,6 +85,9 @@ pub struct Findings {
     pub kind: crate::storage::ScanKind,
     /// Whether the scan that produced these was stopped before it finished.
     pub cancelled: bool,
+    pub duration_ms: u64,
+    /// Every project that was gone through, with what was found in it.
+    pub projects: Vec<overview::ProjectView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -176,12 +183,11 @@ pub fn rummage(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Rumm
             }))
             .unwrap_or_else(|_| {
                 Err(ScuttleError::Internal(
-                    "The rummage stopped unexpectedly. Your files were not changed. Try again."
-                        .into(),
+                    "The scan stopped unexpectedly. No files were changed. Try again.".into(),
                 ))
             });
             if let Err(err) = result {
-                tracing::warn!(error = %err, "rummage ended badly");
+                tracing::warn!(error = %err, "scan ended with an error");
                 let _ = handle.emit(
                     events::DONE,
                     ScanEvent {
@@ -193,7 +199,7 @@ pub fn rummage(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Rumm
         })
         .map_err(|e| {
             state.finish_scan(&scan_id);
-            ScuttleError::Internal(format!("could not start rummaging: {e}"))
+            ScuttleError::Internal(format!("could not start scanning: {e}"))
         })?;
 
     Ok(started)
@@ -207,8 +213,8 @@ pub fn cancel_rummage(state: State<'_, AppState>) -> bool {
 
 /// Everything the last rummage turned up, put together by what it belongs to.
 #[tauri::command]
-pub fn findings(state: State<'_, AppState>) -> Result<Findings> {
-    state.findings()
+pub async fn findings(state: State<'_, AppState>, profile: Option<Profile>) -> Result<Findings> {
+    overview::away(state.inner(), move |state| state.findings_through(profile)).await
 }
 
 #[tauri::command]
@@ -259,6 +265,15 @@ where
 pub async fn restore(state: State<'_, AppState>, ids: Vec<String>) -> Result<Vec<PutBack>> {
     gated(state.inner(), Operation::Restore, move |state| {
         state.restore(&ids)
+    })
+    .await
+}
+
+/// Put back everything one cleanup moved that is still in quarantine.
+#[tauri::command]
+pub async fn restore_session(state: State<'_, AppState>, id: String) -> Result<Vec<PutBack>> {
+    gated(state.inner(), Operation::Restore, move |state| {
+        state.restore(&state.store().held_of_session(&id)?)
     })
     .await
 }
@@ -395,6 +410,32 @@ pub fn reveal_quarantine_root(state: State<'_, AppState>) -> Result<()> {
     state.platform().reveal(&root)
 }
 
+/// Scuttle's pages on the web. The window names one; it never sends an address.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebPage {
+    Website,
+    Source,
+    License,
+    Issues,
+}
+
+impl WebPage {
+    fn address(self) -> &'static str {
+        match self {
+            WebPage::Website => "https://scuttle.aclt.dev",
+            WebPage::Source => "https://github.com/acltabontabon/scuttle",
+            WebPage::License => "https://github.com/acltabontabon/scuttle/blob/main/LICENSE",
+            WebPage::Issues => "https://github.com/acltabontabon/scuttle/issues",
+        }
+    }
+}
+
+#[tauri::command]
+pub fn open_page(page: WebPage, state: State<'_, AppState>) -> Result<()> {
+    state.platform().open_page(page.address())
+}
+
 /// Measure the volume.
 ///
 /// `async`, and the measuring itself handed to a blocking thread, because a
@@ -457,6 +498,9 @@ pub fn save_settings(
     )?;
 
     state.store().save_settings(&settings)?;
+    if previous.appearance != settings.appearance {
+        crate::window::dress(&app, &settings.appearance);
+    }
 
     // Turning update checks on checks now rather than at the next daily wake.
     if !previous.auto_check_updates && settings.auto_check_updates {
@@ -517,11 +561,6 @@ pub async fn choose_folder(app: tauri::AppHandle) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
-#[tauri::command]
-pub fn history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>> {
-    state.store().history(100)
-}
-
 /// Classify everything and change nothing.
 #[tauri::command]
 pub async fn dry_run(state: State<'_, AppState>) -> Result<DryRunReport> {
@@ -549,7 +588,7 @@ pub fn burrow_act(app: tauri::AppHandle, action: String) -> Result<()> {
         "close" => {}
         other => {
             return Err(ScuttleError::Refused(format!(
-                "The burrow does not know how to {other}."
+                "Unknown quick action: {other}."
             )))
         }
     }
@@ -855,6 +894,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
         moves::refresh_findings,
         quarantine_list,
         restore,
+        restore_session,
         remove_permanently,
         keep,
         ignore,
@@ -864,13 +904,21 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
         reveal,
         reveal_quarantined,
         reveal_quarantine_root,
+        open_page,
         space,
         settings,
         save_settings,
         suggested_roots,
         developer_roots,
         choose_folder,
-        history,
+        overview::drives,
+        overview::project_now,
+        overview::reveal_project,
+        overview::exclude_project,
+        overview::sessions,
+        overview::clear_history,
+        overview::clear_scans,
+        overview::data_version,
         dry_run,
         dependency_cache_preview,
         cancel_dependency_cache_preview,
@@ -907,25 +955,22 @@ pub fn init(app: &tauri::App) -> std::result::Result<(), Box<dyn std::error::Err
 
     // Settle anything a crash left half-done *before* anything is allowed to
     // expire: an interrupted move must be understood, not swept.
-    if let Ok(quarantine) = state.quarantine() {
-        match quarantine.reconcile(now_unix()) {
-            Ok(report) if report.settled > 0 || report.orphan_cells > 0 => tracing::info!(
-                settled = report.settled,
-                attention = report.attention,
-                orphan_cells = report.orphan_cells,
-                "settled an interrupted move"
-            ),
-            Ok(_) => {}
-            Err(err) => tracing::warn!(error = %err, "could not settle interrupted moves"),
-        }
-    }
-    crate::organization::reconcile(&state)?;
+    let settled = state.settle_interrupted()?;
     // Anything past its retention window goes on launch, quietly. This is the
     // thread that draws the window, and a large build takes minutes to delete.
     let sweeping = state.clone_handle();
     let _ = std::thread::Builder::new()
         .name("scuttle-sweep".into())
-        .spawn(move || crate::background::sweep(&sweeping));
+        .spawn(move || {
+            // What looks interrupted is being moved right now, by a command in
+            // a terminal. Its turn comes when that is done.
+            let mut settled = settled;
+            while !settled && !sweeping.quitting() {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                settled = sweeping.settle_interrupted().unwrap_or(true);
+            }
+            crate::background::sweep(&sweeping);
+        });
     // Old scans are not an archive; keep a few for the space overview.
     let _ = state.store().prune_scans(5);
 

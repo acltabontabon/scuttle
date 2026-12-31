@@ -49,6 +49,7 @@ function report(over: Partial<MoveReport> = {}, findings: FindingResult[] = []):
     kept: null,
     findings,
     notice: null,
+    session_id: null,
     ...over,
   }
 }
@@ -57,7 +58,7 @@ describe('describeReport', () => {
   it('says what moved when everything did', () => {
     const r = report({}, [finding({ moved: 418 })])
     expect(describeReport(r)).toMatchObject({
-      headline: 'Moved 418 files to the Drawer.',
+      headline: 'Moved 418 files to quarantine.',
       tone: 'plain',
     })
   })
@@ -68,21 +69,21 @@ describe('describeReport', () => {
       finding({ finding_id: 'f2', unit: 'pieces', display_name: 'silakbo: old caches', moved: 214 }),
       finding({ finding_id: 'f3', unit: 'files', moved: 418 }),
     ])
-    expect(describeReport(r).headline).toBe('Moved 3 things to the Drawer.')
+    expect(describeReport(r).headline).toBe('Moved 3 items to quarantine.')
     const pieces = report({}, [finding({ unit: 'pieces', display_name: 'silakbo: old caches', moved: 214 })])
-    expect(describeReport(pieces).headline).toBe('Moved silakbo: old caches to the Drawer.')
+    expect(describeReport(pieces).headline).toBe('Moved silakbo: old caches to quarantine.')
   })
 
   it('says right away that moved is not freed', () => {
     const r = report({ moved_bytes: 4 * 1024 ** 3 }, [finding({ unit: 'item', display_name: 'Chrome.dmg', moved: 1 })])
     expect(describeReport(r).headline).toBe(
-      'Moved Chrome.dmg to the Drawer. Still taking up 4.00 GB there until you remove it for good.',
+      'Moved Chrome.dmg to quarantine. It still takes up 4.00 GB there until removed permanently.',
     )
   })
 
   it('names a single whole item rather than counting it', () => {
     const r = report({}, [finding({ unit: 'item', display_name: 'Chrome.dmg', moved: 1 })])
-    expect(describeReport(r).headline).toBe('Moved Chrome.dmg to the Drawer.')
+    expect(describeReport(r).headline).toBe('Moved Chrome.dmg to quarantine.')
   })
 
   it('says "in use" only when the failures were in-use failures', () => {
@@ -96,7 +97,7 @@ describe('describeReport', () => {
       }),
     ])
     expect(describeReport(r).headline).toBe(
-      'Moved 418 files to the Drawer. Skipped 6 that were in use.',
+      'Moved 418 files to quarantine. Skipped 6 that were in use.',
     )
   })
 
@@ -109,7 +110,7 @@ describe('describeReport', () => {
       }),
     ])
     const { headline } = describeReport(r)
-    expect(headline).toBe("Scuttle couldn't access this folder.")
+    expect(headline).toBe('Scuttle could not access this folder.')
     expect(headline.toLowerCase()).not.toContain('in use')
   })
 
@@ -125,7 +126,7 @@ describe('describeReport', () => {
     ])
     const outcome = describeReport(r)
     expect(outcome.headline).toBe(
-      'Moved 20 files to the Drawer. Some files changed since the scan. Review them again.',
+      'Moved 20 files to quarantine. Some files changed since the scan. Review them again.',
     )
     expect(outcome.reviewIds).toEqual(['f1'])
   })
@@ -152,7 +153,7 @@ describe('describeReport', () => {
   it('reports a stop honestly: what moved and what was left', () => {
     const r = report({ outcome: 'cancelled', remaining: 388, cancelled: true }, [finding({ moved: 12 })])
     expect(describeReport(r).headline).toBe(
-      'Stopped. Moved 12 files to the Drawer; 388 left where they were.',
+      'Stopped. Moved 12 files to quarantine; 388 left where they were.',
     )
     expect(
       describeReport(report({ outcome: 'cancelled', remaining: 5, cancelled: true }, [finding()])).headline,
@@ -161,7 +162,7 @@ describe('describeReport', () => {
 
   it('tells someone the drive is full, and only then', () => {
     const full = report({ outcome: 'partial' }, [finding({ moved: 3, issues: [issue('no_space', 7)] })])
-    expect(describeReport(full).headline).toContain("The Drawer's drive is full")
+    expect(describeReport(full).headline).toContain('The drive is full')
     const notFull = report({ outcome: 'partial' }, [finding({ moved: 3, issues: [issue('in_use', 7)] })])
     expect(describeReport(notFull).headline).not.toContain('full')
   })
@@ -235,36 +236,39 @@ describe('what is said about putting things back', () => {
   const refused: PutBack = {
     id: 'q',
     outcome: null,
-    refusal: { code: 'refused', message: 'That item has already left the Drawer.' },
+    refusal: { code: 'refused', message: 'That item is not in quarantine any more.' },
   }
 
   it('is short when all of it is back', () => {
-    expect(describeReturn([back()])).toEqual({ text: 'Back where it came from.', whole: true })
-    expect(describeReturn([back(), back()]).text).toBe('Both are back where they came from.')
+    expect(describeReturn([back()])).toEqual({ text: 'Restored to where it was.', whole: true })
+    expect(describeReturn([back(), back()]).text).toBe('Both are back where they were.')
   })
 
   it('mentions a new name', () => {
     expect(describeReturn([back({ renamed: true })])).toEqual({
-      text: 'Something was already there, so it went back under a new name.',
+      text: 'Restored under a new name, because something else is there now.',
       whole: true,
     })
     expect(describeReturn([back({ renamed: true }), back(), back()]).text).toBe(
-      'All 3 are back where they came from. Something was already there for 1 of them, so that one has a new name.',
+      'Restored 3 items. 1 of them has a new name, because something else is there now.',
+    )
+    expect(describeReturn([back({ renamed: true }), back({ renamed: true })]).text).toBe(
+      'Restored 2 items. All of them have a new name, because something else is there now.',
     )
   })
 
   it('never calls it done when something stayed behind', () => {
     expect(describeReturn([refused])).toEqual({ text: refused.refusal!.message, whole: false })
     expect(describeReturn([back({ restored: 10, remaining: 1 })])).toEqual({
-      text: 'Put back 10 of 11. 1 could not go back and is still in the Drawer.',
+      text: 'Restored 10 of 11. 1 could not go back and is still in quarantine.',
       whole: false,
     })
     expect(describeReturn([back(), refused, back()])).toEqual({
-      text: '2 of 3 put back. That item has already left the Drawer.',
+      text: '2 of 3 restored. That item is not in quarantine any more.',
       whole: false,
     })
     expect(describeReturn([back(), back({ restored: 3, remaining: 9 })]).text).toBe(
-      '1 of 2 put back. Some of it could not go back and is still in the Drawer.',
+      '1 of 2 restored. Some of it could not go back and is still in quarantine.',
     )
   })
 })

@@ -17,6 +17,7 @@ pub mod kept;
 pub mod model;
 pub mod organization;
 pub mod platform;
+pub mod profiles;
 pub mod quarantine;
 pub mod results;
 pub mod safety;
@@ -32,13 +33,24 @@ pub use error::{Result, ScuttleError};
 
 use tauri::Manager;
 
+/// The command line alone, for where the application itself has no console.
+/// Nothing given is a question about how to use it, not a request for a window.
+pub fn run_in_console() -> i32 {
+    platform::leave_the_cloud_alone();
+    match cli::handle_arguments() {
+        cli::Start::Done(code) => code,
+        cli::Start::Window(_) => cli::usage(),
+    }
+}
+
 /// Start the desktop application.
 pub fn run() {
     platform::leave_the_cloud_alone();
 
-    // `--dry-run` and friends answer without ever opening a window.
-    let Some(launch) = cli::handle_arguments() else {
-        return;
+    // Commands answer without ever opening a window.
+    let launch = match cli::handle_arguments() {
+        cli::Start::Window(launch) => launch,
+        cli::Start::Done(code) => std::process::exit(code),
     };
 
     tracing_subscriber::fmt()
@@ -93,6 +105,7 @@ pub fn run() {
                     burrow::hide(app);
                     return;
                 }
+                window::remember_frame(app);
                 if window::should_conceal(app) {
                     // Hidden, not closed: the same window comes back, and
                     // because it still exists the application is never asked
@@ -112,6 +125,7 @@ pub fn run() {
             // make sure Scuttle's own background work stops with it, rather
             // than a scan outliving the decision to quit.
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                window::remember_frame(app);
                 if let Some(state) = app.try_state::<commands::AppState>() {
                     // The one exception to "nothing here prevents an exit": an
                     // install has committed and is replacing the application.
@@ -170,6 +184,9 @@ fn start_window(app: &tauri::App, launch: &cli::Launch) {
     // one failure this whole feature must not have.
     let stay_hidden = launch.background && wants_background && alive;
 
+    let appearance = state.store().settings().map(|s| s.appearance);
+    window::dress(&handle, appearance.as_deref().unwrap_or("system"));
+    window::recall_frame(&handle);
     if stay_hidden {
         window::conceal(&handle);
     } else {

@@ -9,7 +9,7 @@ it. For what a release contains and how to cut one, see
 
 ## What a person sees
 
-- A small chip in the header — *Update available · 0.1.0-alpha.3* — that opens
+- A small note at the bottom of the sidebar, *Update available · 0.1.0-alpha.3*, that opens
   a panel with the installed and the available version, the release notes, and
   **Download** and **Later**. It never covers anything.
 - *Later* stops the notice for that version for the rest of the run. A newer
@@ -20,8 +20,8 @@ it. For what a release contains and how to cut one, see
   to be wrong about.
 - Once downloaded and checked: **Update and restart** and **Later**, with the
   plain statement that installing closes Scuttle and opens the new version.
-- Settings → About has the same information and the same buttons, the
-  *Automatically check for updates* switch, and *Check for updates*, which says
+- **Settings → About** has the same information and the same buttons, a switch for
+  the automatic check, and **Check for updates**, which says
   what happened whether it found something or not.
 
 ## How it works
@@ -40,7 +40,7 @@ it. For what a release contains and how to cut one, see
                          you: Update and restart ◀───────────────────────────────┘
                                      │
                     claim the operation gate ── refused if a move, restore,
-                                     │           delete or rummage is running
+                                     │           delete or scan is running
                                      ▼
               stop background work · fold the database's log into the file
                                      ▼
@@ -72,7 +72,7 @@ a second install during an install — are absorbed, not queued.
 ### Protecting file operations
 
 The one rule: **installing never interrupts a move, restore, delete or
-rummage, and nothing can start once installing has begun.**
+scan, and nothing can start once installing has begun.**
 
 It is enforced by the same operation gate that already makes every file
 operation one-at-a-time, not by a flag in the interface and not by a second
@@ -84,11 +84,11 @@ operation one-at-a-time, not by a flag in the interface and not by a second
    microsecond earlier holds the gate and the install is refused, one that
    starts a microsecond later is refused as busy.
 2. If something holds the gate, the install is refused with words naming it —
-   *Scuttle can't restart while it's moving files into the Drawer. Try again once
+   *Scuttle can't restart while it's moving files to quarantine. Try again once
    that finishes.* — and the update stays ready. Finishing the work never
    installs by itself.
 3. A **background check** is the one holder that stands aside, exactly as it
-   does for anything a person asks for. A rummage a person started is *not*
+   does for anything a person asks for. A scan a person started is *not*
    thrown away: it blocks the install like any other work.
 4. With the gate held, the background scheduler is stopped, the database's
    write-ahead log is folded into the file, and the last snapshot is sent —
@@ -323,7 +323,7 @@ the pointer only stops further people receiving it.
 
 ## Data across an update
 
-Settings, findings, drawer records and history live in Scuttle's data directory
+Settings, findings, quarantine records and history live in Scuttle's data directory
 (`~/Library/Application Support/Scuttle`, `%LOCALAPPDATA%\Scuttle`), which an
 update does not touch: the macOS package replaces only the `.app`, and the
 Windows installer is per-user and never removes that directory.
@@ -360,7 +360,7 @@ update goes back to *available*; if a new version is bad, publish a newer one.
 | --- | --- |
 | state transitions, retry after failure, failed background vs manual check | `src-tauri/tests/updater.rs` |
 | concurrent checks, downloads and installs collapse to one | same |
-| install blocked by each kind of file operation, named in the message, and by a rummage; goes ahead when it ends; does not happen by itself | same |
+| install blocked by each kind of file operation, named in the message, and by a scan; goes ahead when it ends; does not happen by itself | same |
 | a background check stands aside for an install | same |
 | **no file operation can start once an install is committed**; and a stress test that file operations and installs never hold the gate together | same |
 | a failed install leaves the gate free and the app usable, and can be retried | same |
@@ -443,14 +443,14 @@ and drag to Applications; run the Windows installer):
 
 | # | Do | Expect |
 | --- | --- | --- |
-| 1 | Launch. Wait ~15 s. Settings → About. | *Update available · 0.1.0-alpha.91* in the header; version 0.1.0-alpha.90 installed; the release notes shown as text. Launching was not delayed. |
+| 1 | Launch. Wait ~15 s. Settings → About. | *Update available · 0.1.0-alpha.91* in the sidebar; version 0.1.0-alpha.90 installed; the release notes shown as text. Launching was not delayed. |
 | 2 | Click *Later*. Re-check by hand. | Chip disappears on *Later*; a manual check brings it back. |
 | 3 | Click **Download**. Keep using Scuttle. | A gauge (a travelling one if the size is unknown); the window stays responsive; nothing installed. |
-| 4 | Before installing, make some state: change a setting, put an item in the Drawer, note the history. | — |
-| 5 | Start a **large move** (several GB, or a slow volume) and, while it runs, click **Update and restart**. | Refused with *Scuttle can't restart while it's moving files into the Drawer…*; the move continues and completes; the update stays ready; no restart. |
+| 4 | Before installing, make some state: change a setting, move an item to quarantine, note the history. | — |
+| 5 | Start a **large move** (several GB, or a slow volume) and, while it runs, click **Update and restart**. | Refused with *Scuttle can't restart while it's moving files to quarantine…*; the move continues and completes; the update stays ready; no restart. |
 | 6 | Try to start another move / restore during the refusal. | Refused as busy, as always. |
 | 7 | When the move has finished, nothing restarts on its own. Click **Update and restart**. | Scuttle closes and reopens as 0.1.0-alpha.91 (Windows: a small installer progress window first). |
-| 8 | After relaunch. | Settings, the Drawer's item and the history are all still there; the version in About is the new one; no *update available*. |
+| 8 | After relaunch. | Settings, the item in quarantine and the history are all still there; the version in About is the new one; no *update available*. |
 | 9 | On macOS: check that Files/Full Disk Access style permissions you had granted are still granted. | Note the result; see *The three kinds of signing*. |
 | 10 | Failure paths (rebuild the manifest to provoke): edit one character of the `.sig`; or serve a package that was signed with a different key; or stop the server mid-download. | *did not pass Scuttle's signature check… Nothing was installed* / *The download stopped partway…*; Scuttle keeps running on the old version; retry works once fixed. |
 | 11 | Turn *Automatically check for updates* off, restart. | No check occurs; *Check for updates* still works. |

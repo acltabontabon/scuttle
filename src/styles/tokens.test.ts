@@ -3,12 +3,9 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * Contrast is a product requirement, not a matter of taste: "artistic does not
- * mean inaccessible". This reads the real token file, so a palette change that
- * makes text unreadable fails here rather than in someone's hands.
- *
- * The light palette once shipped `--ink-faint` at 2.76:1 carrying most of the
- * small text in the app, and `--honey` at 2.08:1. Hence this file.
+ * Contrast is a requirement, not a matter of taste. This reads the real token
+ * file, so a palette change that makes text unreadable fails here rather than
+ * in front of somebody.
  */
 
 // Resolved from the project root: under jsdom `import.meta.url` is an
@@ -21,8 +18,7 @@ function channel(value: number): number {
 }
 
 function luminance(hex: string): number {
-  const h = hex.replace('#', '')
-  const [r, g, b] = [0, 2, 4].map((i) => channel(parseInt(h.slice(i, i + 2), 16)))
+  const [r, g, b] = [1, 3, 5].map((i) => channel(parseInt(hex.slice(i, i + 2), 16)))
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
 }
 
@@ -31,83 +27,72 @@ function contrast(a: string, b: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
 
-/** Tokens from one `:root` block of the stylesheet. */
-function palette(index: number): Record<string, string> {
-  const block = css.split(':root')[index]
-  if (!block) throw new Error(`no :root block at ${index}`)
-  const found: Record<string, string> = {}
-  for (const match of block.matchAll(/--([a-z-]+):\s*(#[0-9a-f]{6})/g)) {
-    found[match[1]!] = match[2]!
-  }
-  return found
+/** Every declaration in the block that starts with `selector`. */
+function block(selector: string): Record<string, string> {
+  const from = css.indexOf(`${selector} {`)
+  if (from < 0) throw new Error(`no block for ${selector}`)
+  const body = css.slice(from, css.indexOf('}', from))
+  const pairs = [...body.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)]
+  return Object.fromEntries(pairs.map((m) => [m[1]!, m[2]!]))
 }
 
-/** Every token that type is ever set in. */
-const TEXT_TOKENS = ['ink', 'ink-soft', 'ink-faint', 'honey-ink', 'moss-ink', 'clay-ink']
+const THEMES = {
+  light: block(':root'),
+  dark: block(':root[data-theme="dark"]'),
+}
+const GROUNDS = ['canvas', 'sidebar', 'surface', 'sunken']
 
-const THEMES: [string, number][] = [
-  ['light', 1],
-  ['dark', 2],
-]
+describe.each(Object.entries(THEMES))('the %s palette', (_name, tokens) => {
+  const against = (text: string, ground: string) => contrast(tokens[text]!, tokens[ground]!)
 
-describe.each(THEMES)('%s palette', (_name, index) => {
-  const tokens = palette(index)
-
-  it.each(TEXT_TOKENS)('--%s meets AA against the paper', (token) => {
-    expect(tokens[token], `--${token} is missing`).toBeDefined()
-    expect(contrast(tokens[token]!, tokens.paper!)).toBeGreaterThanOrEqual(4.5)
-  })
-
-  it('keeps raised and deep surfaces readable too', () => {
-    for (const surface of ['paper-raised', 'paper-deep']) {
-      for (const token of ['ink', 'ink-soft']) {
-        expect(
-          contrast(tokens[token]!, tokens[surface]!),
-          `--${token} on --${surface}`,
-        ).toBeGreaterThanOrEqual(4.5)
+  it.each(['text', 'text-2', 'text-3', 'accent-text', 'warn-text', 'danger-text'])(
+    'sets --%s readably on every surface',
+    (text) => {
+      for (const ground of GROUNDS) {
+        expect(against(text, ground), `--${text} on --${ground}`).toBeGreaterThanOrEqual(4.5)
       }
+    },
+  )
+
+  it('keeps text readable on the tints and fills that carry it', () => {
+    for (const [text, fill] of [
+      ['on-accent', 'accent'],
+      ['on-accent', 'accent-hover'],
+      ['on-danger', 'danger'],
+      ['on-danger', 'danger-hover'],
+      ['accent-text', 'accent-soft'],
+      ['warn-text', 'warn-soft'],
+      ['danger-text', 'danger-soft'],
+      ['text', 'accent-soft'],
+      ['text', 'warn-soft'],
+      ['text', 'danger-soft'],
+    ] as const) {
+      expect(against(text, fill), `--${text} on --${fill}`).toBeGreaterThanOrEqual(4.5)
     }
   })
 
-  it('keeps text readable on the accent fills that carry it', () => {
-    // The tinted bands — the background-check caveat on Findings, the "the
-    // system said no" line in Settings — set type directly on an accent fill.
-    // Their own -ink siblings are not readable there: honey-ink on honey-soft
-    // is 3.99:1 in the light palette. Ordinary ink is, and the accent does its
-    // work as the fill and the border.
-    for (const fill of ['honey-soft', 'clay-soft']) {
-      expect(
-        contrast(tokens.ink!, tokens[fill]!),
-        `--ink on --${fill}`,
-      ).toBeGreaterThanOrEqual(4.5)
+  it('draws the edge of a control so it can be found', () => {
+    for (const ground of ['canvas', 'surface']) {
+      expect(against('control', ground)).toBeGreaterThanOrEqual(3)
     }
   })
 
-  it('draws hairlines that can actually be seen', () => {
-    // Borders are not text, so AA does not apply — but invisible is not a
-    // border. The dark theme once drew every separator at 1.09:1 because it
-    // reused the recessed fill colour, which sits *below* the surface there.
-    expect(contrast(tokens.rule!, tokens.paper!)).toBeGreaterThanOrEqual(1.3)
-    expect(contrast(tokens.rule!, tokens['paper-raised']!)).toBeGreaterThanOrEqual(1.3)
+  it('draws separators that can be seen', () => {
+    for (const ground of ['canvas', 'surface']) {
+      expect(against('line', ground)).toBeGreaterThanOrEqual(1.15)
+      expect(against('line-strong', ground)).toBeGreaterThanOrEqual(1.4)
+    }
+  })
+
+  it('tells the parts of the storage bar apart', () => {
+    const parts = ['bar-recommended', 'bar-review', 'bar-used', 'bar-free']
+    for (let i = 0; i + 1 < parts.length; i++) {
+      expect(against(parts[i]!, parts[i + 1]!), `${parts[i]} beside ${parts[i + 1]}`)
+        .toBeGreaterThanOrEqual(1.25)
+    }
   })
 })
 
-describe('the palette as a whole', () => {
-  it('defines a text sibling for every accent', () => {
-    // The plain accents are tuned for fills and dots. If one of these ever
-    // goes missing, something is setting type in a colour nobody checked.
-    for (const [, index] of THEMES) {
-      const tokens = palette(index)
-      for (const accent of ['honey', 'moss', 'clay']) {
-        expect(tokens[`${accent}-ink`], `--${accent}-ink`).toBeDefined()
-      }
-    }
-  })
-
-  it('never lets a risk level be told apart by hue alone', () => {
-    // Guards the pairing, not the colours: risk is always written out in words
-    // beside its dot. See PileView and Detail.
-    const light = palette(1)
-    expect(contrast(light['moss-ink']!, light['clay-ink']!)).toBeLessThan(4.5)
-  })
+it('gives a dark system the same palette as a person who chose dark', () => {
+  expect(block(':root:not([data-theme="light"])')).toEqual(THEMES.dark)
 })

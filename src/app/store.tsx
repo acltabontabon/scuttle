@@ -12,15 +12,15 @@ import {
 import { describeReport, describeReturn } from '@/features/move/phrasing'
 import { applySnapshot, isTerminal, seedJob } from '@/features/move/progress'
 import { without } from '@/features/move/reviewing'
-import type { Level } from '@/features/findings/levels'
-import { bytes } from '@/lib/format'
+import type { Level } from '@/features/cleanup/levels'
+import { count, bytes } from '@/lib/format'
 import {
   api,
   watchBackground,
   watchIntents,
   watchMoves,
   watchRemovals,
-  watchRummage,
+  watchScan,
   type IgnoreScope,
 } from '@/lib/ipc'
 import {
@@ -29,6 +29,7 @@ import {
   type Candidate,
   type Category,
   type CautionKind,
+  type Drive,
   type Findings,
   type HeldItem,
   type KeepChoice,
@@ -36,34 +37,52 @@ import {
   type MoveRequest,
   type MoveSnapshot,
   type Phase,
+  type Profile,
   type Progress,
+  type Project,
+  type PutBack,
   type QuarantineView,
   type RemovalProgress,
   type RootDescription,
   type ScanSummary,
+  type Session,
   type Settings,
   type SpaceOverview,
 } from '@/lib/types'
 
+import { recall, remember } from './remember'
+
 /**
  * Application state.
  *
- * Deliberately a single context over `useState` rather than a state library:
- * the Rust core is the source of truth for everything that matters, and what
- * lives here is which view is open, what the running scan has said so far,
- * and a cache of the last answer from each command. Reaching for Redux to
- * hold six values would be its own kind of mess.
+ * A context over `useState` rather than a state library: the Rust core is the
+ * source of truth for everything that matters, and what lives here is which
+ * page is open, what is ticked, and the last answer to each command.
+ *
+ * The running scan has a context of its own. It says something ten times a
+ * second, and only what shows its progress should be drawn again for that.
  */
 
+export type SettingsSection =
+  | 'general'
+  | 'scanning'
+  | 'developer'
+  | 'cleanup'
+  | 'privacy'
+  | 'about'
+
 export type View =
-  | { name: 'home' }
-  /** Everything found, or only one kind or one level of it. */
-  | { name: 'findings'; category?: Category; level?: Level }
-  | { name: 'organize'; kind: 'screenshots' | 'installers' }
+  | { name: 'overview' }
+  /** With one project opened, if somebody came for that one. */
+  | { name: 'developer'; project?: string }
+  /** What the profile takes in, or only one kind or one level of it. */
+  | { name: 'cleanup'; category?: Category; level?: Level }
+  | { name: 'quarantine' }
+  | { name: 'history' }
+  | { name: 'storage' }
+  | { name: 'organize'; kind?: 'screenshots' | 'installers' }
   | { name: 'organization_history' }
-  | { name: 'drawer' }
-  | { name: 'space' }
-  | { name: 'settings' }
+  | { name: 'settings'; section?: SettingsSection }
 
 export type ScanStatus = 'idle' | 'running' | 'done' | 'cancelled' | 'failed'
 
@@ -73,25 +92,27 @@ export interface ScanState {
   phase: Phase
   progress: Progress
   roots: RootDescription[]
-  /** The most recent thing to turn up. */
-  latest: Candidate | null
-  /** How many have turned up so far. */
-  foundCount: number
-  /** The largest single finding so far. */
-  heaviestBytes: number
+  /** The last few things to turn up, newest first. */
+  latest: Candidate[]
   summary: ScanSummary | null
   error: string | null
 }
 
-const EMPTY_SCAN: ScanState = {
+export const EMPTY_SCAN: ScanState = {
   status: 'idle',
   scanId: null,
   phase: { phase: 'preparing' },
-  progress: { files_seen: 0, bytes_seen: 0, candidates_found: 0, current_area: '' },
+  progress: {
+    files_seen: 0,
+    bytes_seen: 0,
+    candidates_found: 0,
+    reclaimable_bytes: 0,
+    projects_found: 0,
+    elapsed_ms: 0,
+    current_area: '',
+  },
   roots: [],
-  latest: null,
-  foundCount: 0,
-  heaviestBytes: 0,
+  latest: [],
   summary: null,
   error: null,
 }
@@ -111,8 +132,8 @@ export interface NoteAction {
 }
 
 /**
- * Things about to be removed from the drawer for good: exactly these, shown
- * by name and size, and nothing else that may arrive in the meantime.
+ * Things about to be removed for good: exactly these, shown by name and size,
+ * and nothing else that may arrive in the meantime.
  */
 export interface Removal {
   items: HeldItem[]
@@ -126,18 +147,38 @@ export interface Store {
   view: View
   go: (view: View) => void
 
-  scan: ScanState
-  rummage: () => Promise<void>
-  cancel: () => Promise<void>
+  /** A scan is running. What it says while it does is in `useScan`. */
+  scanning: boolean
+  startScan: () => Promise<void>
+  cancelScan: () => Promise<void>
 
+  /** Everything the last scan found. */
   findings: Findings | null
+  /** The part of it the chosen profile covers. */
+  scoped: Findings | null
   refreshFindings: () => Promise<boolean>
+  profile: Profile
+  setProfile: (profile: Profile) => void
+
+  /**
+   * What is ticked, on whichever page it was ticked. One selection for all of
+   * them, so that several projects and a cache can go in one reviewed move.
+   */
+  picked: ReadonlySet<string>
+  setPicked: (picked: ReadonlySet<string>) => void
 
   detail: Candidate | null
   openDetail: (candidate: Candidate | null) => void
 
-  drawer: QuarantineView | null
-  refreshDrawer: () => Promise<boolean>
+  held: QuarantineView | null
+  refreshHeld: () => Promise<boolean>
+
+  drives: Drive[] | null
+  refreshDrives: () => Promise<boolean>
+
+  /** What was done, latest first. Null until it has been asked for. */
+  sessions: Session[] | null
+  refreshSessions: () => Promise<boolean>
 
   space: SpaceOverview | null
   refreshSpace: () => Promise<boolean>
@@ -169,7 +210,7 @@ export interface Store {
   dismissNote: () => void
 
   /**
-   * The move into the drawer, if there is one to speak of. `snapshot` is the
+   * The move into quarantine, if there is one to speak of. `snapshot` is the
    * running job or, once it has finished, its outcome — kept until dismissed,
    * so failures stay reachable after the toast is gone. `pending` covers the
    * moment between a click and the first word from the worker, so the
@@ -209,23 +250,26 @@ export interface Store {
    */
   quarantine: (candidate: Candidate, memberIndex?: number) => Promise<void>
   quarantineGroup: (candidate: Candidate, keep: KeepChoice) => Promise<void>
-  /** Everything Scuttle recommends, or everything of one kind. */
-  cleanRecommended: (category?: Category) => Promise<void>
-  /** Move a selection the user ticked by hand. */
-  quarantineMany: (ids: string[]) => Promise<void>
+  /** Everything Scuttle recommends in the chosen profile. */
+  cleanRecommended: () => Promise<void>
+  /** Move a selection. `through` is where it was made, for the history. */
+  quarantineMany: (ids: string[], through?: Profile) => Promise<void>
   /** Do not bring these up again until there is something new about them. */
   keep: (candidates: Candidate[]) => Promise<void>
   ignore: (candidate: Candidate, scope: IgnoreScope) => Promise<void>
+  /** Leave everything in a project alone from now on. */
+  excludeProject: (project: Project) => Promise<void>
   /**
-   * Reports whether the operation actually completed, so a caller can keep a
-   * control disabled until it has, and say what failed where it failed. It
-   * does not resolve before the file has moved.
+   * Put things back where they came from. It does not resolve before they
+   * are, and says whether all of it is, so a control can stay disabled until
+   * then and the failure can be shown where it happened.
    */
-  /** Put things back where they came from. True when all of it is back. */
   restore: (ids: string[]) => Promise<boolean>
+  /** Everything one cleanup moved that is still in quarantine. */
+  restoreSession: (id: string) => Promise<boolean>
 
   /**
-   * What is about to be removed from the drawer for good, while a person
+   * What is about to be removed for good, while a person
    * reads what that means or while it happens. Asking moves nothing; only
    * `confirmRemoval` destroys anything.
    */
@@ -241,21 +285,46 @@ export interface Store {
  * state. Nothing in the shipping application uses it directly.
  */
 export const StoreContext = createContext<Store | null>(null)
+export const ScanContext = createContext<ScanState>(EMPTY_SCAN)
+
+/** Pages worth coming back to. The rest are places one is on the way to. */
+const PAGES = ['overview', 'developer', 'cleanup', 'quarantine', 'history', 'storage'] as const
+const PROFILES = ['recommended', 'developer', 'deep_review', 'custom'] as const
+
+const NOTHING: ReadonlySet<string> = new Set()
 
 /** Turn whatever came back from IPC into something worth showing a person. */
 function readError(error: unknown): string {
   if (isScuttleError(error)) return error.message
   if (error instanceof Error) return error.message
   if (typeof error === 'string') return error
-  return 'Something went wrong, and Scuttle is not sure what.'
+  return 'Something went wrong, and Scuttle cannot say what.'
+}
+
+/** Things that turned up most recently, for the progress to show. */
+const LATEST = 5
+
+/** Only recommended things, all of which can go, with nothing to be said first. */
+function speaksForItself(plan: MovePlan): boolean {
+  return (
+    plan.cautions.length === 0 &&
+    plan.items.every((item) => item.status !== 'refused' && item.eligibility === 'suggested')
+  )
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [view, setView] = useState<View>({ name: 'home' })
+  const [view, setView] = useState<View>(() => ({ name: recall('page', PAGES, 'overview') }))
   const [scan, setScan] = useState<ScanState>(EMPTY_SCAN)
   const [findings, setFindings] = useState<Findings | null>(null)
+  const [narrowed, setNarrowed] = useState<Findings | null>(null)
+  const [profile, chooseProfile] = useState<Profile>(() =>
+    recall('profile', PROFILES, 'recommended'),
+  )
+  const [picked, setPicked] = useState<ReadonlySet<string>>(NOTHING)
   const [detail, setDetail] = useState<Candidate | null>(null)
-  const [drawer, setDrawer] = useState<QuarantineView | null>(null)
+  const [held, setHeld] = useState<QuarantineView | null>(null)
+  const [drives, setDrives] = useState<Drive[] | null>(null)
+  const [sessions, setSessions] = useState<Session[] | null>(null)
   const [space, setSpace] = useState<SpaceOverview | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [background, setBackground] = useState<BackgroundStatus | null>(null)
@@ -265,6 +334,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const go = useCallback<Store['go']>((next) => {
     setDetail(null)
     setView(next)
+    if ((PAGES as readonly string[]).includes(next.name)) remember('page', next.name)
   }, [])
 
   const [note, setNote] = useState<Note | null>(null)
@@ -289,6 +359,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const spaceVersion = useRef(0)
   const findingsVersion = useRef(0)
   const findingsKey = useRef('')
+  const profileRef = useRef(profile)
+  const settingsRef = useRef<Settings | null>(null)
   // Mirrors of the move state for use inside event handlers, which must see
   // the latest value without being re-created on every progress event.
   const moveRef = useRef<MoveSnapshot | null>(null)
@@ -316,10 +388,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refreshFindings = useCallback(async () => {
     const version = ++findingsVersion.current
+    const chosen = profileRef.current
     try {
-      const next = await api.findings()
+      const [next, part] = await Promise.all([
+        api.findings(),
+        chosen === 'deep_review' ? null : api.findings(chosen),
+      ])
       if (version !== findingsVersion.current) return true
       setFindings(next)
+      setNarrowed(part)
+      // What is not there any more cannot stay ticked.
+      const there = new Set(next.groups.flatMap((group) => group.items.map((item) => item.id)))
+      setPicked((now) => {
+        const left = [...now].filter((id) => there.has(id))
+        return left.length === now.size ? now : new Set(left)
+      })
       const key = JSON.stringify([next.scan_id, next.totals,
         next.groups.map((group) => [group.id, group.count])])
       if (key !== findingsKey.current) {
@@ -337,9 +420,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [say])
 
-  const refreshDrawer = useCallback(async () => {
+  const setProfile = useCallback<Store['setProfile']>(
+    (next) => {
+      if (next === profileRef.current) return
+      profileRef.current = next
+      remember('profile', next)
+      chooseProfile(next)
+      setDetail(null)
+      void refreshFindings()
+    },
+    [refreshFindings],
+  )
+
+  const refreshHeld = useCallback(async () => {
     try {
-      setDrawer(await api.quarantineList())
+      setHeld(await api.quarantineList())
       return true
     } catch (error) {
       say(readError(error), { tone: 'warn' })
@@ -347,9 +442,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [say])
 
+  const refreshDrives = useCallback(async () => {
+    try {
+      setDrives(await api.drives())
+      return true
+    } catch (error) {
+      say(readError(error), { tone: 'warn' })
+      return false
+    }
+  }, [say])
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      setSessions(await api.sessions())
+      return true
+    } catch (error) {
+      say(readError(error), { tone: 'warn' })
+      return false
+    }
+  }, [say])
+
+  /** Everything a move, a restore or somebody at a terminal changes. */
+  const refreshAll = useCallback(
+    () => Promise.all([refreshFindings(), refreshHeld(), refreshDrives(), refreshSessions()]),
+    [refreshDrives, refreshFindings, refreshHeld, refreshSessions],
+  )
+
   const refreshSpace = useCallback(() => {
-    // App prefetch and the Space screen can ask in the same render. Share
-    // that measurement instead of walking the disk twice concurrently.
+    // Asked for twice in one render, it is still measured once.
     if (spaceRequest.current) return spaceRequest.current
     const version = spaceVersion.current
     const request = (async () => {
@@ -374,7 +494,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let dispose: (() => void) | undefined
     let cancelled = false
 
-    // The worker can emit even its final event before rummage's response
+    // The worker can emit even its final event before the call's response
     // supplies the id. Hold those events until the response identifies them.
     const receive = (scanId: string, apply: () => void) => {
       const deliver = () => {
@@ -383,7 +503,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (scanStarting.current) earlyScanEvents.current.push(deliver)
       else deliver()
     }
-    const subscription = watchRummage({
+    const subscription = watchScan({
       onPhase: (phase, scanId) => {
         receive(scanId, () => setScan((previous) => ({ ...previous, phase })))
       },
@@ -393,9 +513,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       onFound: (candidate, scanId) => {
         receive(scanId, () => setScan((previous) => ({
           ...previous,
-          latest: candidate,
-          foundCount: previous.foundCount + 1,
-          heaviestBytes: Math.max(previous.heaviestBytes, candidate.size),
+          latest: [candidate, ...previous.latest].slice(0, LATEST),
         })))
       },
       onDone: (summary, scanId) => {
@@ -409,6 +527,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             error: failed ? readError((summary as { error: unknown }).error) : null,
           }))
           void refreshFindings()
+          void refreshDrives()
         })
       },
     }).then((off) => {
@@ -424,7 +543,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cancelled = true
       dispose?.()
     }
-  }, [refreshFindings, say])
+  }, [refreshDrives, refreshFindings, say])
 
   // Initial load.
   useEffect(() => {
@@ -434,27 +553,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         say(readError(error), { tone: 'warn' })
       }
-      await refreshFindings()
+      await refreshAll()
       const about = await api.about().catch(() => null)
       if (about?.started_over) {
         say(
-          'Scuttle’s own notes were damaged, so it has started new ones. Everything in the ' +
-            'Drawer is still there. Your settings, and what you asked to have left alone, are ' +
-            'back to how they began.',
+          'Scuttle’s database was damaged, so it has started a new one. Everything in ' +
+            'quarantine is still there. Settings and exclusions are back to their defaults.',
           { tone: 'warn', stay: true },
         )
       }
     })()
-  }, [refreshFindings, say])
+  }, [refreshAll, say])
 
-  const rummage = useCallback(async () => {
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+
+  // The command line works on the same database. Coming back to the window is
+  // when somebody would notice that it changed.
+  useEffect(() => {
+    let last: number | null = null
+    let stopped = false
+    const look = () => {
+      if (document.visibilityState !== 'visible') return
+      void api
+        .dataVersion()
+        .then((version) => {
+          if (stopped) return
+          if (last !== null && version !== last) void refreshAll()
+          last = version
+        })
+        .catch(() => undefined)
+    }
+    look()
+    window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      stopped = true
+      window.removeEventListener('focus', look)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [refreshAll])
+
+  const startScan = useCallback(async () => {
     if (scanStarting.current || activeScan.current) return
     scanStarting.current = true
     earlyScanEvents.current = []
     setScan({ ...EMPTY_SCAN, status: 'running' })
     try {
       await scanSubscription.current
-      const started = await api.rummage()
+      const started = await api.scan()
       activeScan.current = started.scan_id
       setScan((previous) => ({
         ...previous,
@@ -474,9 +622,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const cancel = useCallback(async () => {
+  const cancelScan = useCallback(async () => {
     try {
-      await api.cancelRummage()
+      await api.cancelScan()
     } catch (error) {
       say(readError(error), { tone: 'warn' })
     }
@@ -507,8 +655,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * Take a status update, and act on it if it carries news.
    *
    * A background check that found something sets `pending_review`, and
-   * opening the window is the moment to point at it — but only from the home
-   * screen. Pulling somebody out of a pile they are halfway through reviewing
+   * opening the window is the moment to point at it, but only from the
+   * overview. Pulling somebody out of a list they are halfway through
    * would be worse than saying nothing at all. Either way it is offered once:
    * the core is told the user has seen it, and `handled` stops a second
    * status arriving before that lands from redirecting again.
@@ -524,7 +672,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       void api.clearPendingReview().catch(() => undefined)
       void refreshFindings().then(() => {
         setDetail(null)
-        setView((current) => (current.name === 'home' ? { name: 'findings' } : current))
+        setView((current) => (current.name === 'overview' ? { name: 'cleanup' } : current))
       })
     },
     [refreshFindings],
@@ -564,7 +712,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             previous ? { ...previous, launch_at_login: actual } : previous,
           )
           if (enabled && !actual) {
-            say('Your system would not set that up, so it is still off.', { tone: 'warn' })
+            say('The system did not allow that, so it is still off.', { tone: 'warn' })
           }
         } catch (error) {
           say(readError(error), { tone: 'warn' })
@@ -582,10 +730,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         // Fresh from the core: what is shown is what would go.
         const now = await api.quarantineList()
-        setDrawer(now)
+        setHeld(now)
         const items = now.items.filter((item) => ids.includes(item.id) && item.connected)
         if (items.length === 0) {
-          say('None of that is in the Drawer any more.', { tone: 'warn' })
+          say('None of that is in quarantine any more.', { tone: 'warn' })
           return
         }
         setRemoval({ items, running: false, progress: null })
@@ -612,26 +760,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const outcome = await api.removePermanently(removal.items.map((item) => item.id))
       if (outcome.failed.length > 0) {
         say(
-          `${bytes(outcome.bytes)} given back. ${outcome.failed.length} would not go: ${outcome.failed[0]!.reason}`,
+          `${bytes(outcome.bytes)} freed. ${count(outcome.failed.length, 'item')} could not be removed: ${outcome.failed[0]!.reason}`,
           { tone: 'warn' },
         )
       } else {
-        say(`${bytes(outcome.bytes)} given back.`)
+        say(`${bytes(outcome.bytes)} freed.`)
       }
     } catch (error) {
       say(readError(error), { tone: 'warn' })
     } finally {
       dispose?.()
       setRemoval(null)
-      await Promise.all([refreshDrawer(), refreshSpace()])
+      setSpace(null)
+      await Promise.all([refreshHeld(), refreshDrives(), refreshSessions()])
     }
-  }, [refreshDrawer, refreshSpace, removal, say])
+  }, [refreshDrives, refreshHeld, refreshSessions, removal, say])
 
-  const restore = useCallback<Store['restore']>(
-    async (ids) => {
+  const putBack = useCallback(
+    async (work: () => Promise<PutBack[]>) => {
       try {
-        const { text, whole } = describeReturn(await api.restore(ids))
-        await Promise.all([refreshDrawer(), refreshFindings()])
+        const { text, whole } = describeReturn(await work())
+        await refreshAll()
         say(text, whole ? undefined : { tone: 'warn' })
         return whole
       } catch (error) {
@@ -639,7 +788,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return false
       }
     },
-    [refreshDrawer, refreshFindings, say],
+    [refreshAll, say],
+  )
+  const restore = useCallback<Store['restore']>((ids) => putBack(() => api.restore(ids)), [putBack])
+  const restoreSession = useCallback<Store['restoreSession']>(
+    (id) => putBack(() => api.restoreSession(id)),
+    [putBack],
   )
 
   /**
@@ -664,7 +818,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         !(before !== null && before.job_id === next.job_id && isTerminal(before.phase))
       if (!live || !justFinished) return
 
-      void Promise.all([refreshFindings(), refreshDrawer()])
+      setPicked(NOTHING)
+      void refreshAll()
       if (next.report) {
         const outcome = describeReport(next.report)
         const actions: NoteAction[] = []
@@ -676,13 +831,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             label: 'Undo',
             run: () => {
               // The list is brought up to date with it, which can take a moment.
-              say('Putting it back…', { stay: true })
+              say('Restoring…', { stay: true })
               void restore(held)
             },
           })
         }
         if (held.length > 0) {
-          actions.push({ label: 'Get the space back…', run: () => void askRemoval(held) })
+          actions.push({ label: 'Free the space…', run: () => void askRemoval(held) })
         }
         say(outcome.headline, {
           tone: outcome.tone,
@@ -698,7 +853,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [askRemoval, refreshDrawer, refreshFindings, restore, say],
+    [askRemoval, refreshAll, restore, say],
   )
 
   // One subscription for the app's lifetime, plus a catch-up on load and
@@ -745,11 +900,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     watchIntents((intent) => {
       if (stopped) return
       if (intent === 'settings') go({ name: 'settings' })
-      if (intent === 'drawer') go({ name: 'drawer' })
+      if (intent === 'drawer') go({ name: 'quarantine' })
       if (intent === 'quitting') setQuitting(true)
       if (intent === 'rummage') {
-        go({ name: 'home' })
-        void rummage()
+        go({ name: 'overview' })
+        void startScan()
       }
     }).then((off) => {
       if (stopped) off()
@@ -761,7 +916,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stopped = true
       dispose?.()
     }
-  }, [go, rummage, say])
+  }, [go, say, startScan])
 
   // Background status, on the same arrangement as moves: one subscription,
   // plus a catch-up whenever the window comes back. A window that was hidden
@@ -874,8 +1029,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    */
   const reviewMove = useCallback(
     async (request: MoveRequest, outdated: string[] = []) => {
+      const quick = settingsRef.current?.confirm_moves === 'when_needed' && outdated.length === 0
       if (moveRef.current !== null && !isTerminal(moveRef.current.phase)) {
-        say('Scuttle is still moving something. One thing at a time.', { tone: 'warn' })
+        say('Another move is still running. Wait for it to finish.', { tone: 'warn' })
         return
       }
       setReview({ request, plan: null })
@@ -888,14 +1044,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         const plan = left && (await api.previewMove(left))
         const next = left && plan && plan.items.length > 0 ? { request: left, plan } : null
-        if (!next) say('There is nothing left of that to move.')
+        if (!next) say('None of that is there to move any more.')
+        if (quick && next && speaksForItself(next.plan)) {
+          setReview((current) => (current?.request === request ? null : current))
+          lastAcknowledged.current = []
+          await startMove(next.request)
+          return
+        }
         setReview((current) => (current?.request === request ? next : current))
       } catch (error) {
         setReview(null)
         say(readError(error), { tone: 'warn' })
       }
     },
-    [refreshFindings, say],
+    [refreshFindings, say, startMove],
   )
 
   const reviewAgain = useCallback<Store['reviewAgain']>(
@@ -945,16 +1107,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   )
 
   const cleanRecommended = useCallback<Store['cleanRecommended']>(
-    async (category) => {
-      await reviewMove({ kind: 'confident', category: category ?? null })
+    async () => {
+      await reviewMove({ kind: 'confident', category: null, profile: profileRef.current })
     },
     [reviewMove],
   )
 
   const quarantineMany = useCallback<Store['quarantineMany']>(
-    async (ids) => {
+    async (ids, through) => {
       if (ids.length === 0) return
-      await reviewMove({ kind: 'selection', ids })
+      await reviewMove({ kind: 'selection', ids, profile: through ?? profileRef.current })
     },
     [reviewMove],
   )
@@ -969,8 +1131,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const only = candidates.length === 1 ? candidates[0]! : null
         say(
           only
-            ? `Keeping ${only.display_name}. It comes up again only if something changes about it.`
-            : `Keeping ${candidates.length} things. They come up again only if something changes about them.`,
+            ? `Keeping ${only.display_name}. It is listed again only if it changes.`
+            : `Keeping ${count(candidates.length, 'item')}. They are listed again only if they change.`,
         )
       } catch (error) {
         say(readError(error), { tone: 'warn' })
@@ -989,9 +1151,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           path: candidate.display_name,
           app: candidate.associated_app ?? candidate.display_name,
           origin: candidate.details.origin?.name ?? candidate.display_name,
-          category: 'anything of that kind',
+          category: 'Everything in that category',
         }[scope]
-        say(`Scuttle will not bring up ${what} again. You can undo that in Settings.`)
+        say(`${what} is excluded from now on. Undo that in Settings, under Privacy.`)
+      } catch (error) {
+        say(readError(error), { tone: 'warn' })
+      }
+    },
+    [refreshFindings, say],
+  )
+
+  const excludeProject = useCallback<Store['excludeProject']>(
+    async (project) => {
+      try {
+        await api.excludeProject(project.id)
+        setDetail(null)
+        await refreshFindings()
+        say(`${project.name} is excluded from now on. Undo that in Settings, under Privacy.`)
       } catch (error) {
         say(readError(error), { tone: 'warn' })
       }
@@ -1034,19 +1210,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const moving =
     movePending || (moveSnapshot !== null && !isTerminal(moveSnapshot.phase))
 
+  const scanning = scan.status === 'running'
+  const scoped = profile === 'deep_review' ? findings : narrowed
+
   const value = useMemo<Store>(
     () => ({
       view,
       go,
-      scan,
-      rummage,
-      cancel,
+      scanning,
+      startScan,
+      cancelScan,
       findings,
+      scoped,
       refreshFindings,
+      profile,
+      setProfile,
+      picked,
+      setPicked,
       detail,
       openDetail,
-      drawer,
-      refreshDrawer,
+      held,
+      refreshHeld,
+      drives,
+      refreshDrives,
+      sessions,
+      refreshSessions,
       space,
       refreshSpace,
       settings,
@@ -1076,7 +1264,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       quarantineMany,
       keep,
       ignore,
+      excludeProject,
       restore,
+      restoreSession,
       removal,
       askRemoval,
       confirmRemoval,
@@ -1084,17 +1274,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       reveal,
     }),
     [
-      view, go, scan, rummage, cancel, findings, refreshFindings, detail, openDetail,
-      drawer, refreshDrawer, space, refreshSpace, settings, updateSettings, background,
-      refreshBackground, pauseBackground, setLaunchAtLogin, note, say, dismissNote,
-      move, moving, cancelMove, dismissMove, retryMove, reviewAgain, moveDetailsOpen,
-      review, confirmReview, closeReview, quitting, quarantine, quarantineGroup,
-      cleanRecommended, quarantineMany, keep, ignore, restore, removal, askRemoval,
-      confirmRemoval, closeRemoval, reveal,
+      view, go, scanning, startScan, cancelScan, findings, scoped, refreshFindings, profile,
+      setProfile, picked, detail, openDetail, held, refreshHeld, drives, refreshDrives,
+      sessions, refreshSessions, space, refreshSpace, settings, updateSettings, background,
+      refreshBackground, pauseBackground, setLaunchAtLogin, note, say, dismissNote, move, moving,
+      cancelMove, dismissMove, retryMove, reviewAgain, moveDetailsOpen, review, confirmReview,
+      closeReview, quitting, quarantine, quarantineGroup, cleanRecommended, quarantineMany, keep,
+      ignore, excludeProject, restore, restoreSession, removal, askRemoval, confirmRemoval,
+      closeRemoval, reveal,
     ],
   )
 
-  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
+  return (
+    <StoreContext.Provider value={value}>
+      <ScanContext.Provider value={scan}>{children}</ScanContext.Provider>
+    </StoreContext.Provider>
+  )
+}
+
+/** The running scan, or how the last one of this session ended. */
+export function useScan(): ScanState {
+  return useContext(ScanContext)
 }
 
 export function useStore(): Store {

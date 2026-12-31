@@ -87,7 +87,7 @@ pub fn worth_interrupting(notice: &Notice, state: &BackgroundState, now: i64) ->
 /// second: "a few things turned up" is the honest register for something
 /// nobody asked for, and the count belongs with the category it applies to.
 pub fn phrase(notice: &Notice) -> (String, String) {
-    let title = "A few things turned up.".to_string();
+    let title = "New files to review".to_string();
 
     let leading = notice
         .tally
@@ -96,17 +96,17 @@ pub fn phrase(notice: &Notice) -> (String, String) {
         .unwrap_or_else(|| "Nothing in particular".into());
 
     let body = match notice.tally.len() {
-        0 | 1 => format!("{leading} worth a look."),
+        0 | 1 => format!("{leading} to review."),
         2 => {
             let (category, count) = notice.tally[1];
             format!(
-                "{leading} and {count} {} worth a look.",
+                "{leading} and {count} {} to review.",
                 plural(category, count)
             )
         }
         _ => {
             let rest: usize = notice.tally[1..].iter().map(|(_, n)| n).sum();
-            format!("{leading}, and {rest} other things worth a look.")
+            format!("{leading}, and {rest} other items to review.")
         }
     };
 
@@ -141,8 +141,8 @@ fn plural(category: Category, count: usize) -> &'static str {
         Category::Games => "leftovers from removed games",
         Category::Temporary if one => "temporary file",
         Category::Temporary => "temporary files",
-        Category::Oddments if one => "oddment",
-        Category::Oddments => "oddments",
+        Category::Oddments if one => "unclassified file",
+        Category::Oddments => "unclassified files",
     }
 }
 
@@ -294,7 +294,7 @@ mod tests {
         let (_, body) = phrase(&notice);
         assert_eq!(
             body,
-            "3 old installers and 1 leftover from something uninstalled worth a look."
+            "3 old installers and 1 leftover from something uninstalled to review."
         );
     }
 
@@ -308,7 +308,7 @@ mod tests {
         ];
         let refs: Vec<&CleanupCandidate> = items.iter().collect();
         let (_, body) = phrase(&summarise(&refs));
-        assert_eq!(body, "2 old installers, and 2 other things worth a look.");
+        assert_eq!(body, "2 old installers, and 2 other items to review.");
     }
 
     #[test]

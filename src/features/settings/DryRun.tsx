@@ -1,18 +1,18 @@
 import { useState } from 'react'
 
+import { Button, Notice, Prose } from '@/components/ui'
+import { duration } from '@/lib/format'
 import { api } from '@/lib/ipc'
 import { isScuttleError, type DryRunReport, type DryRunRow } from '@/lib/types'
 
-import styles from './DryRun.module.css'
+import styles from './Settings.module.css'
+
+/** As many of each as anybody reads. */
+const MOST = 40
 
 /**
- * Classify everything, change nothing.
- *
- * It looks where a rummage would and sorts what it finds the same way. Like
- * dependency cache preview, this shows full filesystem paths because you
- * explicitly asked what the detectors would do on *this* machine. It is the
- * tool for answering "why did it say that" without having to trust a
- * screenshot.
+ * Classify everything, change nothing. It answers "why did it say that" with
+ * the exact paths and every reason for and against.
  */
 export function DryRun() {
   const [report, setReport] = useState<DryRunReport | null>(null)
@@ -30,83 +30,88 @@ export function DryRun() {
       setRunning(false)
     }
   }
+  const caches = report?.dependency_caches
 
   return (
-    <div className={styles.panel}>
-      <div className={styles.controls}>
-        <button className={styles.run} onClick={() => void run()} disabled={running}>
-          {running ? 'Rummaging…' : 'Run a dry run'}
-        </button>
-        <span className={styles.status}>
-          Nothing is modified. Full paths are shown.
-        </span>
+    <>
+      <div className={styles.actions}>
+        <Button disabled={running} onClick={() => void run()}>
+          {running ? 'Running…' : 'Start dry run'}
+        </Button>
+        <p>Nothing is changed. Full paths are shown.</p>
       </div>
-
-      {error && <p className={`${styles.notes} ${styles.reasonAgainst}`}>{error}</p>}
-
-      {report && (
-        <div className={styles.report}>
-          <Group title="Recommended" rows={report.recommended} />
-          <Group title="Review" rows={report.review} />
-          <Group title="Protected" rows={report.protected} />
-
-          {report.dependency_caches && <section className={styles.group}>
-            <h4 className={styles.groupTitle}>Dependency cache preview</h4>
-            <p>{report.dependency_caches.complete ? '' : 'Partial inventory · '}{report.dependency_caches.kept} kept · {report.dependency_caches.insufficient_evidence} with insufficient evidence. Nothing is moved.</p>
-            {report.dependency_caches.notes.map((note) => <p key={note}>{note}</p>)}
-            {report.dependency_caches.entries.slice(0, 40).map((entry) => <div key={entry.id} className={styles.row}>
-              <p>{entry.kind} · {entry.artifact}{entry.version && ` @ ${entry.version}`} · {entry.decision === 'kept' ? 'Kept' : 'Insufficient evidence'}</p>
-              <p className={styles.rowPath}>{entry.path}</p>
-              {entry.explanations.map((explanation) => <p key={explanation}>{explanation}</p>)}
-            </div>)}
-            {report.dependency_caches.entries.length > 40 && <p>Showing 40 entries. Use Dependency caches in Settings to browse all reported entries.</p>}
-          </section>}
-          <div className={styles.notes}>
-            {report.notes.map((note) => (
-              <div key={note}>{note}</div>
-            ))}
-            <div>
-              {report.files_seen.toLocaleString()} files in {report.duration_ms} ms ·
-              detectors: {report.detectors_run.join(', ')}
-            </div>
-          </div>
+      {error && (
+        <div className={styles.notice}>
+          <Notice tone="warn" role="alert">
+            {error}
+          </Notice>
         </div>
       )}
-    </div>
+      {report && (
+        <div className={styles.report} tabIndex={0} role="region" aria-label="Dry run">
+          <p>
+            {report.files_seen.toLocaleString('en-US')} files in {duration(report.duration_ms)}
+          </p>
+          {report.notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+          <Rows title="Recommended" rows={report.recommended} />
+          <Rows title="Review" rows={report.review} />
+          <Rows title="Protected" rows={report.protected} />
+          {caches && (
+            <>
+              <h3>Dependency caches</h3>
+              <p>
+                {caches.complete ? '' : 'Partial inventory. '}
+                {caches.kept} kept, {caches.insufficient_evidence} with insufficient evidence. The
+                Developer section lists every entry.
+              </p>
+              {caches.notes.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
+            </>
+          )}
+          <h3>Detectors</h3>
+          <p>{report.detectors_run.join(', ')}</p>
+        </div>
+      )}
+    </>
   )
 }
 
-function Group({ title, rows }: { title: string; rows: DryRunRow[] }) {
+function Rows({ title, rows }: { title: string; rows: DryRunRow[] }) {
   return (
-    <section className={styles.group}>
-      <h4 className={styles.groupTitle}>
-        {title}: {rows.length}
-      </h4>
-      {rows.slice(0, 40).map((row) => (
-        <div key={`${row.path} ${row.display_name}`} className={styles.row}>
-          <div className={styles.rowHead}>
-            <span>{row.display_name}</span>
-            <span>({row.size_human})</span>
-            <span>[{row.category}]</span>
-            <span>
-              {row.confidence} / {row.risk} · {row.detector}
-            </span>
-          </div>
-          <div className={styles.rowPath}>{row.path}</div>
+    <>
+      <h3>
+        {title}: {rows.length.toLocaleString('en-US')}
+      </h3>
+      {rows.slice(0, MOST).map((row) => (
+        <div key={`${row.path} ${row.display_name}`} className={styles.entry}>
+          <p>
+            <strong>{row.display_name}</strong>, {row.size_human}
+          </p>
+          <p className={styles.exact}>{row.path}</p>
+          <p className={styles.exact}>
+            {row.category}, confidence {row.confidence}, risk {row.risk}, {row.detector}
+          </p>
           {row.evidence.map((reason) => (
-            <div key={reason} className={styles.reason}>
-              ✓ {reason}
-            </div>
+            <p key={reason} className={styles.for}>
+              <Prose>{reason}</Prose>
+            </p>
           ))}
           {row.negative_evidence.map((reason) => (
-            <div key={reason} className={styles.reasonAgainst}>
-              ✗ {reason}
-            </div>
+            <p key={reason} className={styles.against}>
+              <Prose>{reason}</Prose>
+            </p>
           ))}
-          {row.cost && <div className={styles.rowPath}>→ {row.cost}</div>}
+          {row.cost && (
+            <p>
+              <Prose>{row.cost}</Prose>
+            </p>
+          )}
         </div>
       ))}
-      {rows.length > 40 && <div className={styles.rowPath}>… and {rows.length - 40} more</div>}
-    </section>
+      {rows.length > MOST && <p>And {rows.length - MOST} more.</p>}
+    </>
   )
 }

@@ -14,7 +14,7 @@ it explicitly in a Homebrew upgrade, run
 `brew upgrade --cask --greedy acltabontabon/tap/scuttle`.
 
 `brew uninstall --cask acltabontabon/tap/scuttle` removes the app and preserves
-your drawer, organization history and settings.
+what is in quarantine, your history and your settings.
 
 ## Download and first launch
 
@@ -40,7 +40,7 @@ with. Check it against its `.sha256`, download it again, and
 [open an issue](https://github.com/acltabontabon/scuttle/issues) if it persists.
 
 **Windows.** Run the `-setup.exe`. Microsoft Defender SmartScreen will say it
-prevented an unrecognised app from starting: click **More info**, then **Run
+prevented an unrecognized app from starting: click **More info**, then **Run
 anyway**. Scuttle installs for your user account only, so Windows will not ask
 for an administrator password. You will see this warning again on future
 versions — SmartScreen's reputation is per file, and an unsigned project never

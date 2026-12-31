@@ -1,137 +1,136 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128.png" width="88" alt="Scuttle">
+<picture>
+  <source srcset="brand/logo-dark.svg" media="(prefers-color-scheme: dark)">
+  <img src="brand/logo.svg" height="56" alt="Scuttle">
+</picture>
 
-# Find what’s in the way.<br>Decide what goes.
+# Build more. Leave less.
 
-**Scuttle finds old builds, caches and leftovers, shows how it knows, and keeps a way back.**
+**Intelligent disk cleanup for developers.**<br>
+Discover stale builds, abandoned caches, obsolete artifacts, and unnecessary files across your machine.
 
-A small desktop companion for macOS and Windows. No account. No cloud scanning. You stay in charge.
-
-[**Download Scuttle →**](https://github.com/acltabontabon/scuttle/releases/latest) · [See the website](https://acltabontabon.com/scuttle/) · [How it works](#a-rummage-not-a-rush)
+[**Download**](https://github.com/acltabontabon/scuttle/releases/latest) · [Website](https://scuttle.aclt.dev) · [User guide](docs/using-scuttle.md) · [Command line](docs/cli.md)
 
 [![CI](https://github.com/acltabontabon/scuttle/actions/workflows/ci.yml/badge.svg)](https://github.com/acltabontabon/scuttle/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/acltabontabon/scuttle?label=release)](https://github.com/acltabontabon/scuttle/releases)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-0b7a5b.svg)](LICENSE)
 
 </div>
 
-<img width="100%" src="docs/media/ui-findings.jpg" alt="What turned up: how much could be freed, what is recommended, what is up for review, what is protected, and the first project with its builds. Sample data in the design preview.">
+<picture>
+  <source srcset="docs/media/developer-dark.webp" media="(prefers-color-scheme: dark)">
+  <img width="100%" src="docs/media/developer-light.webp" alt="The Developer page: nine projects with their last activity, dependencies, generated output and what could be freed. A project somebody works on today is open. Output of another Rust version, old incremental caches and a release build from two months ago are recommended and selected; the current debug build is up for review.">
+</picture>
 
-## A few weeks of work leave a lot behind
+<sub>Pictures show the application with sample data.</sub>
 
-Every build, every branch and every coding agent’s worktree leaves output on
-your disk. So do the games you finished, the apps you removed and the installers
-that did their job. Scuttle looks through all of it and brings back a short list,
-grouped by what things belong to, with the evidence you need to decide.
+## Why
 
-| Builds and caches | Leftovers | Your own clutter |
-| --- | --- | --- |
-| Rust, Gradle, Maven, npm, Python, .NET, CMake, Xcode, Unity, Unreal, Godot. Old output inside projects you still work on, too. | Games and apps you removed, downloads that never finished, scratch folders of coding agents. Saves, mods and conversations stay. | Old installers, exact copies, archives you already unpacked, screenshots. Always your call. |
+Every build, every branch and every coding agent's worktree leaves output on
+your disk, and nothing takes it away when you move on. General cleaners do not
+know what a build is. Deleting `target` or `node_modules` by hand works until it
+is the one you needed.
 
-[Everything Scuttle recognises, and how →](docs/detection.md)
+Scuttle looks at what the build tool itself wrote down. It tells the build you
+use today from the one another compiler left beside it, says how it knows and
+what it costs you if it goes, and keeps a way back.
 
-## A rummage, not a rush
+It is a small desktop application for macOS and Windows, with a command line.
+No account, no telemetry, no upload.
 
-**1. Look around.** Press **Rummage**. Scuttle goes through your projects, the
-places software leaves things in, and your game libraries. Nothing moves.
+## How it works
 
-**2. See why.** Each find is **recommended**, up for **review**, or
-**protected**. It says how Scuttle knows, and what it costs you if it goes:
-another compile, a download, or nothing.
+1. **Scan.** Scuttle goes through your projects, the places software leaves
+   things in, and your game libraries. Nothing moves.
+2. **Review.** Every finding is *recommended*, up for *review*, or *protected*,
+   with its evidence. Take everything recommended, or choose yourself. You see
+   every path before it moves.
+3. **Quarantine.** What you choose moves to a folder on the same drive, and can
+   be restored to where it was.
+4. **Remove.** Permanently removing it gives the space back. What can be built or
+   downloaded again expires by itself after the days you choose; your own files
+   never do.
 
-**3. Make room.** Clean up what’s recommended in one go, or tick what you want
-gone. A review lists every path before anything moves.
+<picture>
+  <source srcset="docs/media/cleanup-dark.webp" media="(prefers-color-scheme: dark)">
+  <img width="100%" src="docs/media/cleanup-light.webp" alt="The Cleanup page. Findings are grouped by project, with size and recommendation. The details of one say why it is listed, what happens if it goes, and which 214 pieces of the folder it is.">
+</picture>
 
-**4. Change your mind.** Everything waits in the **Drawer**. Put it back with one
-click, or remove it for good to get the space back.
+## What it finds
 
-<img width="100%" src="docs/media/ui-review.jpg" alt="The review before a cleanup: everything that would move, its size, and what it costs later. Sample data in the design preview.">
+| | |
+| --- | --- |
+| **Builds** | Rust and Tauri, JavaScript and TypeScript frameworks, Gradle, Android, Maven, Python, .NET, C and C++, Swift and Xcode |
+| **Games in development** | Unity, Unreal, Godot, Bevy, Blender |
+| **AI agents** | Worktrees and what was built in them, old logs and scratch folders of Claude Code, Codex, Gemini CLI, Antigravity, Cursor and OpenCode |
+| **Shared caches** | npm, Yarn, pip, NuGet, CocoaPods, Cargo, Gradle, Go, Playwright, Puppeteer |
+| **Everything else** | Leftovers of removed applications and games, application caches, old installers, temporary files, exact duplicates, unpacked archives, old screenshots |
 
-## Old builds in projects you’re still working on
+It finds repositories, monorepos, nested projects and Git worktrees by itself,
+in the usual folders and on other built-in drives. An old release build is
+recommended even in a project you work on every day.
+[What counts as proof, for each of these](docs/detection.md)
 
-The project you open every day can hold more stale output than the one you
-forgot. Scuttle reads what the build tool itself wrote down, so it can tell the
-build you use from the one another compiler left beside it:
+## What it will not do
 
-<img width="100%" src="docs/media/ui-project.jpg" alt="One project somebody works on every day: its current debug build is up for review, while output from another Rust version, old incremental caches and a release build from two months ago are recommended. Sample data in the design preview.">
+- **Recommend on a guess.** A folder called `build` proves nothing, and neither
+  does its age. Without evidence, a finding is up for review and never selected
+  with the others.
+- **Touch your work.** Source, anything Git tracks, credentials, `.env` files and
+  local databases stay. One of them inside a build folder keeps the folder.
+- **Remove what agents know.** Worktrees, branches, uncommitted changes,
+  conversations, memories, prompts, skills, settings and checkpoints are never
+  offered. That an agent wrote a file says nothing about whether you need it.
+- **Pull things out from under a running program.** A compiler, dev server or
+  editor at work is noticed, and everything is checked again right before it
+  moves.
+- **Overwrite.** Restoring never replaces something newer.
+- **Pretend.** Quarantine is on the same drive, so what is held and what was
+  freed are two numbers. A scan that could not see everything says so.
 
-A folder called `build` proves nothing, and neither does its age. When the
-evidence isn’t there, Scuttle says so and leaves the choice to you. A build
-that’s running, a file Git tracks, or something that looks like your work keeps
-the whole folder where it is.
+[The safety model](docs/safety.md) · [Privacy](docs/privacy.md)
 
-**Working with coding agents?** Scuttle knows what Claude Code, Codex, Gemini
-CLI, Cursor, OpenCode and Antigravity leave behind. Quiet worktrees are pointed
-out and never removed; only the build output inside can go. Instructions,
-memories, conversations, credentials and uncommitted work are off limits.
+## Install
 
-## Cleanup with a way back
-
-The **Drawer** gives you room to decide. Things are held on the drive they came
-from, so putting away 50 GB takes a moment and no extra space. It doesn’t free
-any yet, either: that happens when you remove them for good, and Scuttle tells
-you how much you got back.
-
-What can be built or downloaded again may leave the Drawer by itself after the
-days you choose. Your own files stay until you say so.
-
-[How the Drawer works →](docs/using-scuttle.md#the-drawer) · [Safety model →](docs/safety.md)
-
-## A place for the things you want to keep
-
-Not everything out of place has to go. **Organize…** gathers loose screenshots
-into monthly folders and collects installers in one place. You see every
-before-and-after path first, nothing is overwritten, and Undo still works after
-a restart.
-
-<img width="760" src="docs/media/organization-review.jpg" alt="Organization review showing screenshot thumbnails, monthly destination folders, and exact paths before confirming a move. Sample files in the design preview.">
-
-Organizing clears your workspace, not your storage.
-[Explore organization →](docs/organizing.md)
-
-## Quiet by choice. Local by design.
-
-- **Your files stay yours.** Scanning and classification happen on your machine.
-  There’s no account or upload service.
-- **No manufactured urgency.** No health score, “boost your PC” promise, or junk
-  verdict based only on a file’s age.
-- **Boundaries that matter.** Credentials, browser profiles, cloud-sync folders,
-  and other protected locations are left alone.
-- **Background work is optional.** Menu bar mode, background checks, and
-  notifications are separate opt-ins. Background checks move nothing.
-- **Updates on your terms.** Scuttle can check GitHub for new releases; downloads
-  and installation wait for your choice.
-
-[Privacy](docs/privacy.md) · [Safety model](docs/safety.md) · [Background mode](docs/using-scuttle.md#staying-in-the-menu-bar)
-
-## Bring Scuttle home
-
-On macOS, install with [Homebrew](https://github.com/acltabontabon/homebrew-tap):
+On macOS with [Homebrew](https://github.com/acltabontabon/homebrew-tap):
 
 ```sh
 brew install --cask acltabontabon/tap/scuttle
 ```
 
-Or download an installer:
+Or download it:
 
-| Platform | Download |
+| System | File |
 | --- | --- |
-| macOS · Apple silicon | [Latest `.dmg`](https://github.com/acltabontabon/scuttle/releases/latest) |
-| macOS · Intel | [Latest `.dmg`](https://github.com/acltabontabon/scuttle/releases/latest) |
-| Windows 10 / 11 · 64-bit | [Latest `-setup.exe`](https://github.com/acltabontabon/scuttle/releases/latest) |
+| macOS 11 or later, Apple silicon | [`macos-apple-silicon.dmg`](https://github.com/acltabontabon/scuttle/releases/latest) |
+| macOS 10.15 or later, Intel | [`macos-intel.dmg`](https://github.com/acltabontabon/scuttle/releases/latest) |
+| Windows 10 or 11, 64-bit | [`windows-x64-setup.exe`](https://github.com/acltabontabon/scuttle/releases/latest) |
 
-Free and open source. macOS 11+ on Apple silicon, macOS 10.15+ on Intel.
-Linux is not supported yet.
+The macOS builds are not notarized and the Windows installer is not signed, so
+your system will warn you the first time.
+[What to do then](docs/installing.md). Linux is not supported yet.
 
-**First-time installation:** macOS builds are ad-hoc signed and not notarized;
-Windows installers are unsigned. Your OS may show a warning.
-[Read the installation steps](docs/installing.md) before opening the download.
+## Command line
 
-## Built in the open
+The same engine and the same rules, without a window:
 
-Scuttle uses Rust, Tauri, and React. To run the current source, install Rust
-1.97+ and a current Node (22.22.2+, 24.15+ or 26+), then:
+```sh
+scuttle scan                        # look, and keep the result
+scuttle projects                    # what each project takes up
+scuttle inspect harbour-lights      # one of them, with the evidence
+scuttle clean --dry-run             # what would move
+scuttle clean --recommended         # move it to quarantine, after a yes
+scuttle restore e5428168            # and back
+```
+
+Reading commands take `--json`. A cleanup asks at the terminal and has no flag
+that skips the question; permanent removal is left to the application.
+[Reference, and how to put `scuttle` on your path](docs/cli.md)
+
+## Build it yourself
+
+Rust 1.97 or later and Node 22.22.2+, 24.15+ or 26+:
 
 ```sh
 git clone https://github.com/acltabontabon/scuttle
@@ -140,18 +139,26 @@ npm ci
 npm run app:dev
 ```
 
-`npm run check` runs the repository checks. See the
-[development guide](docs/development.md) for platform prerequisites and the
-browser design workbench.
+`npm run check` runs every check there is. The
+[development guide](docs/development.md) has the prerequisites for each system
+and the workbench for the interface.
 
-[Architecture](docs/architecture.md) · [User guide](docs/using-scuttle.md) ·
-[What it recognises](docs/detection.md) ·
-[Write a detector](docs/writing-a-detector.md) · [Packaging](docs/packaging.md) ·
-[Releasing](docs/releasing.md) · [Website](docs/website.md) · [Why no Docker image?](docs/docker.md)
+| | |
+| --- | --- |
+| How it is made | [Architecture](docs/architecture.md) · [Safety model](docs/safety.md) · [Detection](docs/detection.md) · [Brand](brand/README.md) |
+| Changing it | [Development](docs/development.md) · [Writing a detector](docs/writing-a-detector.md) |
+| Shipping it | [Packaging](docs/packaging.md) · [Releasing](docs/releasing.md) · [Updates](docs/updates.md) · [Website](docs/website.md) · [Why no Docker image](docs/docker.md) |
 
-Contributions are welcome—especially detectors and protection rules for software
-Scuttle hasn’t met. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security
-concerns through [SECURITY.md](SECURITY.md).
+## Contributing
 
-Scuttle is free. If it helped, you can [buy me a coffee](https://ko-fi.com/aclt_attic).
-Licensed under [Apache 2.0](LICENSE).
+Detectors for build tools Scuttle does not know yet, and protection for software
+it has not met, are the most useful things to add. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems as
+[SECURITY.md](SECURITY.md) describes.
+
+Scuttle is free. If it helped, you can
+[buy me a coffee](https://ko-fi.com/aclt_attic).
+
+## License
+
+[Apache 2.0](LICENSE)

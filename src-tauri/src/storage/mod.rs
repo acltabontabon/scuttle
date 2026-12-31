@@ -6,6 +6,7 @@
 
 pub mod entries;
 pub mod migrations;
+pub mod sessions;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -21,6 +22,7 @@ use crate::model::{
     StateFingerprint, TargetKind,
 };
 use crate::scanning::{IgnoreKind, IgnoreSet, ScanOptions, ScanSummary};
+use crate::workshop::Project;
 pub use entries::{journal, JournalEntry, SnapshotEntry, SnapshotInfo, SnapshotState};
 
 use crate::Result;
@@ -81,9 +83,9 @@ pub struct Settings {
     /// agreed to.
     pub auto_check_updates: bool,
 
-    /// How chatty Scuttle is: `full`, or `quiet` for plain wording and no
-    /// little reactions. Nothing about safety or recovery depends on it.
-    pub personality: Personality,
+    /// What the custom profile takes in.
+    pub custom_profile: crate::profiles::Scope,
+    pub confirm_moves: ConfirmMoves,
 }
 
 impl Settings {
@@ -99,13 +101,14 @@ impl Settings {
     }
 }
 
-/// See [`Settings::personality`].
+/// When the plan of a move is shown before it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Personality {
+pub enum ConfirmMoves {
     #[default]
-    Full,
-    Quiet,
+    Always,
+    /// Not when all of it is recommended. Anything else still is.
+    WhenNeeded,
 }
 
 impl Default for Settings {
@@ -128,7 +131,8 @@ impl Default for Settings {
             launch_at_login: false,
             background_intro_seen: false,
             auto_check_updates: true,
-            personality: Personality::Full,
+            custom_profile: Default::default(),
+            confirm_moves: ConfirmMoves::Always,
         }
     }
 }
@@ -368,6 +372,12 @@ pub struct HistoryEntry {
     pub size: u64,
     pub at_unix: i64,
     pub outcome: String,
+    /// What it was done together with; see [`sessions`].
+    pub session_id: Option<String>,
+    /// The record of it in quarantine.
+    pub item_id: Option<String>,
+    /// The project, application or tool it belonged to.
+    pub project: Option<String>,
 }
 
 /// The repository. Every SQL statement in Scuttle lives behind this type.
@@ -491,7 +501,10 @@ impl Store {
     }
 
     pub fn in_memory() -> Result<Store> {
-        let mut conn = Connection::open_in_memory()?;
+        Store::from_connection(Connection::open_in_memory()?)
+    }
+
+    pub(crate) fn from_connection(mut conn: Connection) -> Result<Store> {
         Store::prepare(&mut conn)?;
         Ok(Store {
             conn: Mutex::new(conn),
@@ -951,6 +964,20 @@ impl Store {
         Ok(())
     }
 
+    /// What went into quarantine since then and has not come back.
+    pub fn quarantined_since(&self, unix: i64) -> Result<Vec<QuarantineRecord>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT id, finding_id, original_path, stored_path, display_name, category, size,
+                    content_hash, evidence, quarantined_unix, expires_unix, status, resolved_unix,
+                    mode, item_count, attention, keep, details
+             FROM quarantine_items
+             WHERE quarantined_unix >= ?1 AND status IN ('held', 'removing', 'removed')",
+        )?;
+        let rows = statement.query_map(params![unix], row_to_quarantine)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn quarantine_record(&self, id: &str) -> Result<QuarantineRecord> {
         let conn = self.lock();
         conn.query_row(
@@ -982,7 +1009,7 @@ impl Store {
                 Ok(record) => out.push(record),
                 // Never silently: an unreadable row is still a held item on
                 // disk. The files stay put; `reconcile` counts the cell.
-                Err(error) => tracing::warn!(%error, "a Drawer record could not be read"),
+                Err(error) => tracing::warn!(%error, "a quarantine record could not be read"),
             }
         }
         Ok(out)
@@ -1045,13 +1072,62 @@ impl Store {
         Ok(())
     }
 
+    // ---- projects -----------------------------------------------------
+
+    pub fn save_projects(&self, scan_id: &str, projects: &[Project]) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        for project in projects {
+            tx.execute(
+                "INSERT OR REPLACE INTO projects (scan_id, id, path, payload) VALUES (?1,?2,?3,?4)",
+                params![
+                    scan_id,
+                    project.id,
+                    project.path.to_string_lossy(),
+                    serde_json::to_string(project)?,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The projects a scan went through.
+    pub fn projects_of_scan(&self, scan_id: &str) -> Result<Vec<Project>> {
+        let conn = self.lock();
+        let mut statement =
+            conn.prepare("SELECT payload FROM projects WHERE scan_id = ?1 ORDER BY path")?;
+        let rows = statement.query_map(params![scan_id], |row| row.get::<_, String>(0))?;
+        // One that cannot be read back is left out rather than taking the
+        // others with it.
+        Ok(rows
+            .flatten()
+            .filter_map(|raw| serde_json::from_str(&raw).ok())
+            .collect())
+    }
+
+    /// Forget every scan and what it found. What was decided about findings,
+    /// and what is in quarantine, is kept.
+    pub fn clear_scans(&self) -> Result<()> {
+        self.lock().execute("DELETE FROM scan_runs", [])?;
+        Ok(())
+    }
+
+    /// Goes up when anything but this connection has written to the database.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .lock()
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     // ---- history -------------------------------------------------------
 
     pub fn record_history(&self, entry: &HistoryEntry) -> Result<()> {
         let conn = self.lock();
         conn.execute(
-            "INSERT INTO cleanup_history (id, action, display_name, category, size, at_unix, outcome)
-             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO cleanup_history (id, action, display_name, category, size, at_unix, outcome,
+                session_id, item_id, project)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 entry.id,
                 entry.action,
@@ -1060,6 +1136,9 @@ impl Store {
                 entry.size,
                 entry.at_unix,
                 entry.outcome,
+                entry.session_id,
+                entry.item_id,
+                entry.project,
             ],
         )?;
         Ok(())
@@ -1073,27 +1152,6 @@ impl Store {
             [],
             |row| row.get(0),
         )?)
-    }
-
-    pub fn history(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
-        let conn = self.lock();
-        let mut statement = conn.prepare(
-            "SELECT id, action, display_name, category, size, at_unix, outcome
-             FROM cleanup_history ORDER BY at_unix DESC LIMIT ?1",
-        )?;
-        let rows = statement.query_map(params![limit as i64], |row| {
-            Ok(HistoryEntry {
-                id: row.get(0)?,
-                action: row.get(1)?,
-                display_name: row.get(2)?,
-                category: Category::from_slug(&row.get::<_, String>(3)?)
-                    .unwrap_or(Category::Oddments),
-                size: row.get(4)?,
-                at_unix: row.get(5)?,
-                outcome: row.get(6)?,
-            })
-        })?;
-        Ok(rows.filter_map(std::result::Result::ok).collect())
     }
 
     // ---- settings ------------------------------------------------------
@@ -1148,6 +1206,25 @@ impl Store {
 
     /// Reads back as `Default` if it is missing or unreadable, which means a
     /// corrupt row costs at most one skipped day, never a burst of checks.
+    /// Where the window was, and how large.
+    pub fn window_frame(&self) -> Result<Option<crate::window::Frame>> {
+        let raw: Option<String> = self
+            .lock()
+            .query_row("SELECT value FROM settings WHERE key = 'window'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(raw.and_then(|json| serde_json::from_str(&json).ok()))
+    }
+
+    pub fn save_window_frame(&self, frame: &crate::window::Frame) -> Result<()> {
+        self.lock().execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('window', ?1)",
+            params![serde_json::to_string(frame)?],
+        )?;
+        Ok(())
+    }
+
     pub fn background_state(&self) -> Result<BackgroundState> {
         let conn = self.lock();
         let raw: Option<String> = conn
@@ -1387,6 +1464,35 @@ fn parse_action(s: &str) -> RecommendedAction {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// Something held since a moment ago.
+    pub fn record(id: &str, original: &str) -> QuarantineRecord {
+        QuarantineRecord {
+            id: id.into(),
+            finding_id: None,
+            original_path: original.into(),
+            stored_path: format!("/drawer/{id}/item").into(),
+            display_name: id.into(),
+            category: Category::DeveloperDebris,
+            size: 0,
+            content_hash: None,
+            evidence: Vec::new(),
+            quarantined_unix: 500,
+            expires_unix: 500 + 14 * crate::clock::DAY,
+            status: QuarantineStatus::Held,
+            resolved_unix: None,
+            mode: RecordMode::Whole,
+            item_count: 1,
+            attention: false,
+            keep: false,
+            details: Details::default(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::evidence::ev;
@@ -1536,24 +1642,14 @@ mod tests {
     /// An installer in the Drawer, for tests to change.
     fn a_record() -> QuarantineRecord {
         QuarantineRecord {
-            id: "q1".into(),
             finding_id: Some("f1".into()),
-            original_path: "/Users/x/Downloads/Chrome.dmg".into(),
             stored_path: "/Users/x/.scuttle/quarantine/q1/Chrome.dmg".into(),
             display_name: "Chrome.dmg".into(),
             category: Category::Installers,
             size: 1000,
             content_hash: Some("abc".into()),
             evidence: vec![ev(EvidenceKind::InstallerFormat { ext: "dmg".into() })],
-            quarantined_unix: 500,
-            expires_unix: 500 + 14 * 86_400,
-            status: QuarantineStatus::Held,
-            resolved_unix: None,
-            mode: RecordMode::Whole,
-            item_count: 1,
-            attention: false,
-            keep: false,
-            details: Default::default(),
+            ..testing::record("q1", "/Users/x/Downloads/Chrome.dmg")
         }
     }
 
@@ -1867,6 +1963,9 @@ mod tests {
                     size: 1,
                     at_unix: at,
                     outcome: "ok".into(),
+                    session_id: None,
+                    item_id: None,
+                    project: None,
                 })
                 .unwrap();
         }

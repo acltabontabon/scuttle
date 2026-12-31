@@ -220,6 +220,17 @@ impl PlatformService for MacPlatformService {
         }
     }
 
+    fn open_page(&self, address: &'static str) -> Result<()> {
+        let status = std::process::Command::new("open").arg(address).status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(ScuttleError::Refused(
+                "macOS could not open a browser for this page.".into(),
+            ))
+        }
+    }
+
     fn open_folder(&self, path: &Path) -> Result<()> {
         let status = std::process::Command::new("open").arg(path).status()?;
         if status.success() {
