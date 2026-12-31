@@ -59,12 +59,9 @@ pub struct Harness {
 impl Harness {
     pub fn new() -> Harness {
         let tmp = tempfile::tempdir().unwrap();
-        // Git and Cargo record resolved paths, so start from one. (Resolving on
-        // Windows gives the `\\\\?\\` form, which nothing records.)
-        #[cfg(unix)]
+        // Git and Cargo record resolved paths, so start from one. On Windows
+        // the temporary folder can have a short name, such as `RUNNER~1`.
         let base = crate::safety::paths::resolved(tmp.path()).unwrap();
-        #[cfg(windows)]
-        let base = tmp.path().to_path_buf();
         // A `home` component keeps the fixture clear of any rule that keys off
         // the real user's home directory.
         let home = base.join("home/rummager");

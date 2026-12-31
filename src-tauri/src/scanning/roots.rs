@@ -697,16 +697,19 @@ mod tests {
     #[test]
     fn custom_locations_replace_common_defaults_and_overlap_is_deduplicated() {
         let platform = FixedPlatform::new("/fixture/home");
+        // A path on Windows is only complete with a drive.
+        let custom = PathBuf::from(if cfg!(windows) {
+            r"C:\fixture\custom"
+        } else {
+            "/fixture/custom"
+        });
         let settings = Settings {
             developer_stale_days: 60,
-            developer_roots: vec!["/fixture/custom".into(), "/fixture/custom/nested".into()],
+            developer_roots: vec![custom.clone(), custom.join("nested")],
             ..Default::default()
         };
         let options = resolve(&platform, &settings);
-        assert_eq!(
-            options.developer_roots,
-            vec![PathBuf::from("/fixture/custom")]
-        );
+        assert_eq!(options.developer_roots, vec![custom]);
         assert_eq!(options.developer_stale_days, 60);
     }
 

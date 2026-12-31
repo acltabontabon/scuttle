@@ -114,8 +114,10 @@ jobs:
       # paths, symlink loops, stale findings, quarantine and restore. Every
       # one of them builds its own temporary tree; none of them go near the
       # runner's home directory, and none of them delete anything outside it.
+      # All suites run even when one fails, so a platform nobody here has at
+      # hand tells everything it knows in one go.
       - name: Tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-fail-fast
 
       # Quarantine on drives other than the one home is on. The script makes
       # three small disk images, mounts them in a temporary folder and takes

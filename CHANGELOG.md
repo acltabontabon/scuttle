@@ -178,6 +178,9 @@ drives is still called `.scuttle-drawer` for that reason.
 ### Known limitations
 
 - Tried by hand on macOS only. Windows builds and tests run in CI.
+- On Windows, files under 1 MB that share their data through hard links, as pnpm
+  makes them, are counted as if each stood alone. What comes back can be less than
+  Scuttle says there.
 - The interface is in English.
 - EA, Battle.net and Xbox libraries are not read, so Scuttle says nothing about their
   games. Only `.zip` archives are compared with what was unpacked.

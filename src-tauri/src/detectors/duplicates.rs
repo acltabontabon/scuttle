@@ -595,12 +595,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let first = tmp.path().join("first.bin");
         let linked = tmp.path().join("linked.bin");
-        std::fs::write(&first, vec![1; 128]).unwrap();
+        // As large as what is looked for by default. Windows is not asked how
+        // many names a smaller file has.
+        const SIZE: u64 = 1024 * 1024;
+        std::fs::write(&first, vec![1; SIZE as usize]).unwrap();
         std::fs::hard_link(&first, &linked).unwrap();
         let entry = |path: PathBuf| FileEntry {
             path,
-            size: 128,
-            on_disk: 128,
+            size: SIZE,
+            on_disk: SIZE,
             name: String::new(),
             ext: String::new(),
             modified_unix: None,
@@ -611,7 +614,7 @@ mod tests {
             opaque: false,
         };
         let found = resolve_group(
-            128,
+            SIZE,
             vec![entry(first.clone()), entry(first), entry(linked)],
             || false,
         );

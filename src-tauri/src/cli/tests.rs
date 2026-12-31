@@ -39,7 +39,9 @@ impl Desk {
         let tmp = tempfile::tempdir_in("/private/tmp").unwrap();
         #[cfg(not(target_os = "macos"))]
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap().join("me");
+        let home = crate::safety::paths::resolved(tmp.path())
+            .unwrap()
+            .join("me");
         let desk = Desk {
             platform: Arc::new(
                 FixedPlatform::new(&home)

@@ -10,6 +10,7 @@ use super::drawers::FOLDER;
 use super::transfer::{Ctl, FailureKind, Faults, Step};
 use super::volume::testing;
 use super::*;
+use crate::detectors::test_support::set_age;
 use crate::model::CleanupCandidate;
 use crate::safety::Bidding;
 use crate::storage::{journal, QuarantineStatus};
@@ -494,7 +495,10 @@ fn a_copy_that_would_not_fit_is_never_started() {
 #[test]
 fn only_what_really_left_the_disk_counts_as_space_given_back() {
     let b = Bench::new();
+    // Windows is only asked about files of this size and up.
     let file = b.w.piece("Downloads/old.bin", 90);
+    fs::write(&file, vec![3; 1024 * 1024]).unwrap();
+    set_age(&file, 90);
     fs::hard_link(&file, b.w.at("Downloads/same.bin")).unwrap();
     let shared = b.hold_file(&file).unwrap();
     let plain = b.hold_file(&b.w.piece("Downloads/other.bin", 90)).unwrap();

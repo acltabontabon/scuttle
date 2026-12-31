@@ -447,6 +447,13 @@ impl<'a> Walk<'a> {
         if self.should_stop() {
             return;
         }
+        // On Windows the date came from the listing of the folder around this
+        // one, which hears late that something was taken out of here.
+        #[cfg(windows)]
+        let dated = std::fs::symlink_metadata(&path)
+            .ok()
+            .and_then(|meta| meta.modified_ns())
+            .or(dated);
         let mut record = DirRecord {
             files: 0,
             logical: 0,

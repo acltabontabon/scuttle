@@ -28,13 +28,15 @@ pub struct DeveloperHome {
 }
 
 impl DeveloperHome {
-    /// Everything below `root`, which has to be a path without links in it:
-    /// Git and Cargo write down where things really are.
+    /// Everything below `root`, by the name it really has: Git and Cargo write
+    /// down where things are.
     ///
     /// `piece` is how large a file has to be to matter, `filler` how many
     /// further files each build folder gets.
     pub fn new(root: PathBuf, piece: usize, filler: usize) -> DeveloperHome {
         fs::create_dir_all(&root).expect("home");
+        // Windows can give the temporary folder a short name.
+        let root = scuttle_core::safety::paths::resolved(&root).expect("home");
         let blob = root.with_extension("piece");
         fs::write(&blob, vec![7u8; piece]).expect("a file to copy");
         DeveloperHome {
