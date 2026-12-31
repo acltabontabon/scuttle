@@ -92,28 +92,5 @@ tag: the page looks up the latest release when it is opened.
 The page describes the version in `main`. If that is ahead of the last release,
 publish the release first, or the page promises what the download does not have.
 
-### scuttle.aclt.dev
-
-The domain is a setting of the repository and one DNS record, and nothing in the
-repository changes either:
-
-- **Settings → Pages** has `scuttle.aclt.dev` as the custom domain, with **Enforce
-  HTTPS** on. `aclt.dev` is verified in the account's settings, so nobody else can
-  claim a name below it.
-- The DNS of `aclt.dev` has this record, with the provider's proxy off so that
-  GitHub can renew the certificate:
-
-  | Type | Name | Target |
-  | --- | --- | --- |
-  | `CNAME` | `scuttle` | `acltabontabon.github.io` |
-
-To set it up again somewhere else, enter the domain in the settings before the
-record exists. If no certificate has arrived some minutes after the record
-resolves, clear the custom domain and enter it again: GitHub does not always look
-a second time.
-
-A `CNAME` file is not needed and would do nothing: Pages ignores it when a
-workflow deploys. `acltabontabon.github.io/scuttle/` leads to the new address.
-`/scuttle/` on the domain of the account's own site does not: GitHub stops serving
-a project there once it has a domain of its own, so a redirect has to come from
-that site.
+The domain is set under **Settings → Pages**, with a `CNAME` record from `scuttle` to
+`acltabontabon.github.io` in the DNS of `aclt.dev`. A `CNAME` file would do nothing.
