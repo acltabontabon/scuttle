@@ -28,7 +28,8 @@ import type {
   Progress,
   PurgeOutcome,
   QuarantineView,
-  RestoreOutcome,
+  RemovalProgress,
+  PutBack,
   RootDescription,
   RummageStarted,
   ScanSummary,
@@ -37,18 +38,23 @@ import type {
   UpdateSnapshot,
 } from './types'
 
-export const EVENTS = {
+const EVENTS = {
   phase: 'scuttle://phase',
   progress: 'scuttle://progress',
   found: 'scuttle://found',
   done: 'scuttle://done',
   move: 'scuttle://move',
+  /** How far removing things from the drawer for good has come. */
+  removal: 'scuttle://removal',
   background: 'scuttle://background',
   /** The whole state of updating, sent whole whenever any of it changes. */
   update: 'scuttle://update',
   /** Something the tray asked the window to do. */
   intent: 'scuttle://intent',
 } as const
+
+/** How much to stop mentioning: one thing, or everything it belongs to. */
+export type IgnoreScope = 'path' | 'app' | 'category' | 'origin'
 
 /** Scan events all carry the id of the scan they belong to. */
 type WithScan<T> = T & { scan_id: string }
@@ -68,14 +74,10 @@ export const api = {
   dependencyCachePreview: () => invoke<DependencyCacheReport>('dependency_cache_preview'),
   cancelDependencyCachePreview: () => invoke<void>('cancel_dependency_cache_preview'),
   developerRoots: () => invoke<string[]>('developer_roots'),
-  chooseDeveloperRoot: () => invoke<string | null>('choose_developer_root'),
-  rummage: (options: { roots?: string[]; includeDeveloperDebris?: boolean } = {}) =>
-    invoke<RummageStarted>('rummage', {
-      request: {
-        roots: options.roots ?? null,
-        include_developer_debris: options.includeDeveloperDebris ?? null,
-      },
-    }),
+  /** The system's own folder picker. Null when nothing was chosen. */
+  chooseFolder: () => invoke<string | null>('choose_folder'),
+  /** Looks where Settings says; there is no other way to choose a place. */
+  rummage: () => invoke<RummageStarted>('rummage'),
 
   cancelRummage: () => invoke<boolean>('cancel_rummage'),
 
@@ -109,23 +111,23 @@ export const api = {
    */
   refreshFindings: (ids: string[]) => invoke<Candidate[]>('refresh_findings', { ids }),
   quarantineList: () => invoke<QuarantineView>('quarantine_list'),
-  restore: (id: string) => invoke<RestoreOutcome>('restore', { id }),
-  removePermanently: (id: string) => invoke<void>('remove_permanently', { id }),
+  restore: (ids: string[]) => invoke<PutBack[]>('restore', { ids }),
   /**
-   * Empty the drawer. Takes nothing: the drawer is the set. This is the only
-   * call that gives disk space back — quarantining is a move.
+   * Remove things in the drawer for good. This is the only call that gives
+   * disk space back — moving into the drawer is a move. It takes exactly what
+   * somebody was shown and confirmed, never "everything".
    */
-  emptyDrawer: () => invoke<PurgeOutcome>('empty_drawer'),
+  removePermanently: (ids: string[]) => invoke<PurgeOutcome>('remove_permanently', { ids }),
 
-  keep: (id: string) => invoke<void>('keep', { id }),
-  ignore: (id: string, scope: 'path' | 'app' | 'category') =>
-    invoke<void>('ignore', { id, scope }),
+  keep: (ids: string[]) => invoke<void>('keep', { ids }),
+  ignore: (id: string, scope: IgnoreScope) => invoke<void>('ignore', { id, scope }),
   ignored: () => invoke<IgnoredEntry[]>('ignored'),
   stopIgnoring: (kind: IgnoredEntry['kind'], value: string) =>
     invoke<void>('stop_ignoring', { kind, value }),
   clearIgnores: () => invoke<void>('clear_ignores'),
 
-  reveal: (id: string) => invoke<void>('reveal', { id }),
+  /** `origin` shows the whole project or game a finding belongs to. */
+  reveal: (id: string, origin = false) => invoke<void>('reveal', { id, origin }),
   revealQuarantined: (id: string) => invoke<void>('reveal_quarantined', { id }),
   revealQuarantineRoot: () => invoke<void>('reveal_quarantine_root'),
 
@@ -134,14 +136,15 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<Settings>('save_settings', { settings }),
   suggestedRoots: () => invoke<RootDescription[]>('suggested_roots'),
   history: () => invoke<HistoryEntry[]>('history'),
-  dryRun: (options: { includeDeveloperDebris?: boolean } = {}) =>
-    invoke<DryRunReport>('dry_run', {
-      request: {
-        roots: null,
-        include_developer_debris: options.includeDeveloperDebris ?? null,
-      },
-    }),
-  about: () => invoke<{ version: string; platform: string; quarantine_root: string }>('about'),
+  dryRun: () => invoke<DryRunReport>('dry_run'),
+  about: () =>
+    invoke<{
+      version: string
+      platform: string
+      quarantine_root: string
+      /** The database was damaged, and this run began a new one. */
+      started_over?: boolean
+    }>('about'),
 
   backgroundStatus: () => invoke<BackgroundStatus>('background_status'),
 
@@ -176,6 +179,13 @@ export const api = {
   downloadUpdate: () => invoke<UpdateSnapshot>('download_update'),
   installUpdate: () => invoke<UpdateSnapshot>('install_update'),
   dismissUpdate: () => invoke<UpdateSnapshot>('dismiss_update'),
+}
+
+/** Subscribe to things being removed from the drawer for good. */
+export async function watchRemovals(
+  onProgress: (progress: RemovalProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<RemovalProgress>(EVENTS.removal, ({ payload }) => onProgress(payload))
 }
 
 /** Subscribe to updating. */

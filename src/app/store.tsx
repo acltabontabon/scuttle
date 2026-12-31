@@ -9,10 +9,20 @@ import {
   type ReactNode,
 } from 'react'
 
-import { describeReport } from '@/features/move/phrasing'
+import { describeReport, describeReturn } from '@/features/move/phrasing'
 import { applySnapshot, isTerminal, seedJob } from '@/features/move/progress'
+import { without } from '@/features/move/reviewing'
+import type { Level } from '@/features/findings/levels'
 import { bytes } from '@/lib/format'
-import { api, watchBackground, watchIntents, watchMoves, watchRummage } from '@/lib/ipc'
+import {
+  api,
+  watchBackground,
+  watchIntents,
+  watchMoves,
+  watchRemovals,
+  watchRummage,
+  type IgnoreScope,
+} from '@/lib/ipc'
 import {
   isScuttleError,
   type BackgroundStatus,
@@ -20,6 +30,7 @@ import {
   type Category,
   type CautionKind,
   type Findings,
+  type HeldItem,
   type KeepChoice,
   type MovePlan,
   type MoveRequest,
@@ -27,6 +38,7 @@ import {
   type Phase,
   type Progress,
   type QuarantineView,
+  type RemovalProgress,
   type RootDescription,
   type ScanSummary,
   type Settings,
@@ -45,15 +57,8 @@ import {
 
 export type View =
   | { name: 'home' }
-  | { name: 'findings' }
-  /**
-   * `preselect` opens the pile with Scuttle's suggested items already ticked.
-   * It is how "Review suggestion" on the floor stays a *review*: the same
-   * pile, the same list, the same explicit button to move anything — just
-   * with the choosing already done. Turning that link into a file operation
-   * would be a different promise entirely.
-   */
-  | { name: 'pile'; category: Category; preselect?: 'suggested' }
+  /** Everything found, or only one kind or one level of it. */
+  | { name: 'findings'; category?: Category; level?: Level }
   | { name: 'organize'; kind: 'screenshots' | 'installers' }
   | { name: 'organization_history' }
   | { name: 'drawer' }
@@ -96,8 +101,23 @@ export interface Note {
   id: number
   text: string
   tone: 'plain' | 'warn'
-  /** Optional single action, e.g. undoing a quarantine. */
-  action?: { label: string; run: () => void }
+  /** What could be done about it, e.g. undoing a move. Two at most. */
+  actions?: NoteAction[]
+}
+
+export interface NoteAction {
+  label: string
+  run: () => void
+}
+
+/**
+ * Things about to be removed from the drawer for good: exactly these, shown
+ * by name and size, and nothing else that may arrive in the meantime.
+ */
+export interface Removal {
+  items: HeldItem[]
+  running: boolean
+  progress: RemovalProgress | null
 }
 
 export type SettingsChange = Partial<Settings> | ((current: Settings) => Partial<Settings>)
@@ -140,7 +160,12 @@ export interface Store {
   setLaunchAtLogin: (enabled: boolean) => Promise<void>
 
   note: Note | null
-  say: (text: string, options?: { tone?: Note['tone']; action?: Note['action'] }) => void
+  say: (text: string, options?: {
+    tone?: Note['tone']
+    actions?: NoteAction[]
+    /** Until it is dismissed or something else has to be said. */
+    stay?: boolean
+  }) => void
   dismissNote: () => void
 
   /**
@@ -157,7 +182,10 @@ export interface Store {
   dismissMove: () => Promise<void>
   /** Try the unfinished findings of the last move again; never the moved ones. */
   retryMove: () => Promise<void>
-  /** Take a fresh look at findings that changed, so they can be chosen again. */
+  /**
+   * Take a fresh look at findings that changed or were in use, and show what
+   * moving them would do now: the open review once more, or one of its own.
+   */
   reviewAgain: (ids: string[]) => Promise<void>
   /** Whether the details of the last move are open. */
   moveDetailsOpen: boolean
@@ -181,23 +209,31 @@ export interface Store {
    */
   quarantine: (candidate: Candidate, memberIndex?: number) => Promise<void>
   quarantineGroup: (candidate: Candidate, keep: KeepChoice) => Promise<void>
-  quarantineConfident: (category: Category) => Promise<void>
-  /** Sweep every pile at once, from the findings floor. */
-  quarantineAllConfident: () => Promise<void>
+  /** Everything Scuttle recommends, or everything of one kind. */
+  cleanRecommended: (category?: Category) => Promise<void>
   /** Move a selection the user ticked by hand. */
   quarantineMany: (ids: string[]) => Promise<void>
-  /** Permanently remove everything in the drawer. The only bulk deletion. */
-  emptyDrawer: () => Promise<void>
-  keep: (candidate: Candidate) => Promise<void>
-  ignore: (candidate: Candidate, scope: 'path' | 'app' | 'category') => Promise<void>
+  /** Do not bring these up again until there is something new about them. */
+  keep: (candidates: Candidate[]) => Promise<void>
+  ignore: (candidate: Candidate, scope: IgnoreScope) => Promise<void>
   /**
-   * Both report whether the operation actually completed, so a caller can
-   * keep a control disabled until it has, and say what failed where it
-   * failed. Neither resolves before the file has moved.
+   * Reports whether the operation actually completed, so a caller can keep a
+   * control disabled until it has, and say what failed where it failed. It
+   * does not resolve before the file has moved.
    */
-  restore: (id: string) => Promise<boolean>
-  removePermanently: (id: string) => Promise<boolean>
-  reveal: (candidate: Candidate) => Promise<void>
+  /** Put things back where they came from. True when all of it is back. */
+  restore: (ids: string[]) => Promise<boolean>
+
+  /**
+   * What is about to be removed from the drawer for good, while a person
+   * reads what that means or while it happens. Asking moves nothing; only
+   * `confirmRemoval` destroys anything.
+   */
+  removal: Removal | null
+  askRemoval: (ids: string[]) => Promise<void>
+  confirmRemoval: () => Promise<void>
+  closeRemoval: () => void
+  reveal: (candidate: Candidate, origin?: boolean) => Promise<void>
 }
 
 /**
@@ -236,6 +272,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [movePending, setMovePending] = useState(false)
   const [moveDetailsOpen, setMoveDetailsOpen] = useState(false)
   const [review, setReview] = useState<Store['review']>(null)
+  const [removal, setRemoval] = useState<Removal | null>(null)
   const [quitting, setQuitting] = useState(false)
   // The cautions accepted for the last move, so a retry of what did not move
   // asks for nothing it has not already been told.
@@ -263,10 +300,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const say = useCallback<Store['say']>((text, options) => {
     noteId.current += 1
-    setNote({ id: noteId.current, text, tone: options?.tone ?? 'plain', action: options?.action })
+    setNote({ id: noteId.current, text, tone: options?.tone ?? 'plain', actions: options?.actions })
     if (noteTimer.current) window.clearTimeout(noteTimer.current)
-    // An action needs longer to reach for than a statement does.
-    noteTimer.current = window.setTimeout(() => setNote(null), options?.action ? 9000 : 4600)
+    noteTimer.current = options?.stay
+      ? null
+      // An action needs longer to reach for than a statement does.
+      : window.setTimeout(() => setNote(null), options?.actions ? 12_000 : 4600)
   }, [])
 
   const dismissNote = useCallback(() => setNote(null), [])
@@ -281,8 +320,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const next = await api.findings()
       if (version !== findingsVersion.current) return true
       setFindings(next)
-      const key = JSON.stringify([next.scan_id, next.total_bytes, next.reclaimable_bytes,
-        next.piles.map((pile) => [pile.category, pile.count, pile.bytes])])
+      const key = JSON.stringify([next.scan_id, next.totals,
+        next.groups.map((group) => [group.id, group.count])])
       if (key !== findingsKey.current) {
         findingsKey.current = key
         // An older measurement may still be in flight. Its answer belongs
@@ -396,6 +435,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         say(readError(error), { tone: 'warn' })
       }
       await refreshFindings()
+      const about = await api.about().catch(() => null)
+      if (about?.started_over) {
+        say(
+          'Scuttle’s own notes were damaged, so it has started new ones. Everything in the ' +
+            'Drawer is still there. Your settings, and what you asked to have left alone, are ' +
+            'back to how they began.',
+          { tone: 'warn', stay: true },
+        )
+      }
     })()
   }, [refreshFindings, say])
 
@@ -529,25 +577,63 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [refreshBackground, say],
   )
 
-  const restore = useCallback<Store['restore']>(
-    async (id) => {
+  const askRemoval = useCallback<Store['askRemoval']>(
+    async (ids) => {
       try {
-        const outcome = await api.restore(id)
-        await Promise.all([refreshDrawer(), refreshFindings()])
-        if (outcome.remaining > 0) {
-          const all = outcome.restored + outcome.remaining
-          say(
-            `Put back ${outcome.restored} of ${all}. ${outcome.remaining} could not go back and ${outcome.remaining === 1 ? 'is' : 'are'} still in the drawer.`,
-            { tone: 'warn' },
-          )
-          return false
+        // Fresh from the core: what is shown is what would go.
+        const now = await api.quarantineList()
+        setDrawer(now)
+        const items = now.items.filter((item) => ids.includes(item.id) && item.connected)
+        if (items.length === 0) {
+          say('None of that is in the Drawer any more.', { tone: 'warn' })
+          return
         }
+        setRemoval({ items, running: false, progress: null })
+      } catch (error) {
+        say(readError(error), { tone: 'warn' })
+      }
+    },
+    [say],
+  )
+
+  const closeRemoval = useCallback(
+    () => setRemoval((current) => (current?.running ? current : null)),
+    [],
+  )
+
+  const confirmRemoval = useCallback<Store['confirmRemoval']>(async () => {
+    if (!removal || removal.running) return
+    setRemoval({ ...removal, running: true })
+    let dispose: (() => void) | undefined
+    try {
+      dispose = await watchRemovals((progress) =>
+        setRemoval((current) => (current?.running ? { ...current, progress } : current)),
+      ).catch(() => undefined)
+      const outcome = await api.removePermanently(removal.items.map((item) => item.id))
+      if (outcome.failed.length > 0) {
         say(
-          outcome.renamed
-            ? 'Something was already there, so it went back under a new name.'
-            : 'Back where it came from.',
+          `${bytes(outcome.bytes)} given back. ${outcome.failed.length} would not go: ${outcome.failed[0]!.reason}`,
+          { tone: 'warn' },
         )
-        return true
+      } else {
+        say(`${bytes(outcome.bytes)} given back.`)
+      }
+    } catch (error) {
+      say(readError(error), { tone: 'warn' })
+    } finally {
+      dispose?.()
+      setRemoval(null)
+      await Promise.all([refreshDrawer(), refreshSpace()])
+    }
+  }, [refreshDrawer, refreshSpace, removal, say])
+
+  const restore = useCallback<Store['restore']>(
+    async (ids) => {
+      try {
+        const { text, whole } = describeReturn(await api.restore(ids))
+        await Promise.all([refreshDrawer(), refreshFindings()])
+        say(text, whole ? undefined : { tone: 'warn' })
+        return whole
       } catch (error) {
         say(readError(error), { tone: 'warn' })
         return false
@@ -581,18 +667,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       void Promise.all([refreshFindings(), refreshDrawer()])
       if (next.report) {
         const outcome = describeReport(next.report)
-        const only = next.report.findings.length === 1 ? next.report.findings[0]! : null
-        const undoable =
-          next.report.outcome === 'completed' && only?.record_id && only.unit === 'item'
-            ? only.record_id
-            : null
+        const actions: NoteAction[] = []
+        const held = next.report.findings.flatMap((f) => (f.record_id ? [f.record_id] : []))
+        if (outcome.hasDetails) {
+          actions.push({ label: 'Details', run: () => setMoveDetailsOpen(true) })
+        } else if (held.length > 0) {
+          actions.push({
+            label: 'Undo',
+            run: () => {
+              // The list is brought up to date with it, which can take a moment.
+              say('Putting it back…', { stay: true })
+              void restore(held)
+            },
+          })
+        }
+        if (held.length > 0) {
+          actions.push({ label: 'Get the space back…', run: () => void askRemoval(held) })
+        }
         say(outcome.headline, {
           tone: outcome.tone,
-          action: undoable
-            ? { label: 'Put it back', run: () => void restore(undoable) }
-            : outcome.hasDetails
-              ? { label: 'Details', run: () => setMoveDetailsOpen(true) }
-              : undefined,
+          actions: actions.length > 0 ? actions : undefined,
         })
         // A clean finish leaves nothing to look at, so nothing is kept. Anything
         // else stays in the header until it is dealt with or dismissed.
@@ -604,7 +698,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [refreshDrawer, refreshFindings, restore, say],
+    [askRemoval, refreshDrawer, refreshFindings, restore, say],
   )
 
   // One subscription for the app's lifetime, plus a catch-up on load and
@@ -773,40 +867,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })
   }, [startMove])
 
-  const reviewAgain = useCallback(
-    async (ids: string[]) => {
-      if (ids.length === 0) return
-      try {
-        await api.refreshFindings(ids)
-        await refreshFindings()
-        say('Had another look. They are up to date, and yours to choose again.')
-      } catch (error) {
-        say(readError(error), { tone: 'warn' })
-      }
-    },
-    [refreshFindings, say],
-  )
-
   /**
    * Open the review of a move. The core works out what it would do — reading
    * only — and the sheet shows it; nothing moves until `confirmReview`.
+   * `outdated` is looked at again before anything is said about it.
    */
   const reviewMove = useCallback(
-    async (request: MoveRequest) => {
+    async (request: MoveRequest, outdated: string[] = []) => {
       if (moveRef.current !== null && !isTerminal(moveRef.current.phase)) {
         say('Scuttle is still moving something. One thing at a time.', { tone: 'warn' })
         return
       }
       setReview({ request, plan: null })
       try {
-        const plan = await api.previewMove(request)
-        setReview((current) => (current?.request === request ? { request, plan } : current))
+        let left: MoveRequest | null = request
+        if (outdated.length > 0) {
+          const fresh = await api.refreshFindings(outdated)
+          await refreshFindings()
+          left = without(request, outdated.filter((id) => !fresh.some((c) => c.id === id)))
+        }
+        const plan = left && (await api.previewMove(left))
+        const next = left && plan && plan.items.length > 0 ? { request: left, plan } : null
+        if (!next) say('There is nothing left of that to move.')
+        setReview((current) => (current?.request === request ? next : current))
       } catch (error) {
         setReview(null)
         say(readError(error), { tone: 'warn' })
       }
     },
-    [say],
+    [refreshFindings, say],
+  )
+
+  const reviewAgain = useCallback<Store['reviewAgain']>(
+    async (ids) => {
+      if (ids.length === 0) return
+      // A request of its own: what was accepted for the old one was accepted
+      // for something else.
+      const request: MoveRequest = review ? { ...review.request } : { kind: 'selection', ids }
+      await reviewMove(request, ids)
+    },
+    [review, reviewMove],
   )
 
   const confirmReview = useCallback<Store['confirmReview']>(
@@ -844,16 +944,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [reviewMove],
   )
 
-  const quarantineConfident = useCallback<Store['quarantineConfident']>(
+  const cleanRecommended = useCallback<Store['cleanRecommended']>(
     async (category) => {
-      await reviewMove({ kind: 'confident', category })
+      await reviewMove({ kind: 'confident', category: category ?? null })
     },
     [reviewMove],
   )
-
-  const quarantineAllConfident = useCallback<Store['quarantineAllConfident']>(async () => {
-    await reviewMove({ kind: 'confident' })
-  }, [reviewMove])
 
   const quarantineMany = useCallback<Store['quarantineMany']>(
     async (ids) => {
@@ -863,30 +959,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [reviewMove],
   )
 
-  const emptyDrawer = useCallback<Store['emptyDrawer']>(async () => {
-    try {
-      const outcome = await api.emptyDrawer()
-      await Promise.all([refreshDrawer(), refreshSpace()])
-      if (outcome.failed.length > 0) {
-        say(
-          `${bytes(outcome.bytes)} freed. ${outcome.failed.length} would not go — ${outcome.failed[0]!.reason}`,
-          { tone: 'warn' },
-        )
-      } else {
-        say(`${bytes(outcome.bytes)} freed.`)
-      }
-    } catch (error) {
-      say(readError(error), { tone: 'warn' })
-    }
-  }, [refreshDrawer, refreshSpace, say])
-
   const keep = useCallback<Store['keep']>(
-    async (candidate) => {
+    async (candidates) => {
+      if (candidates.length === 0) return
       try {
-        await api.keep(candidate.id)
+        await api.keep(candidates.map((candidate) => candidate.id))
         setDetail(null)
         await refreshFindings()
-        say(`Keeping ${candidate.display_name}.`)
+        const only = candidates.length === 1 ? candidates[0]! : null
+        say(
+          only
+            ? `Keeping ${only.display_name}. It comes up again only if something changes about it.`
+            : `Keeping ${candidates.length} things. They come up again only if something changes about them.`,
+        )
       } catch (error) {
         say(readError(error), { tone: 'warn' })
       }
@@ -900,13 +985,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await api.ignore(candidate.id, scope)
         setDetail(null)
         await refreshFindings()
-        const what =
-          scope === 'path'
-            ? candidate.display_name
-            : scope === 'app'
-              ? (candidate.associated_app ?? candidate.display_name)
-              : 'that whole pile'
-        say(`Scuttle will not bring up ${what} again.`)
+        const what = {
+          path: candidate.display_name,
+          app: candidate.associated_app ?? candidate.display_name,
+          origin: candidate.details.origin?.name ?? candidate.display_name,
+          category: 'anything of that kind',
+        }[scope]
+        say(`Scuttle will not bring up ${what} again. You can undo that in Settings.`)
       } catch (error) {
         say(readError(error), { tone: 'warn' })
       }
@@ -914,31 +999,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [refreshFindings, say],
   )
 
-  const removePermanently = useCallback<Store['removePermanently']>(
-    async (id) => {
-      try {
-        await api.removePermanently(id)
-        await refreshDrawer()
-        say('Gone for good.')
-        return true
-      } catch (error) {
-        say(readError(error), { tone: 'warn' })
-        return false
-      }
-    },
-    [refreshDrawer, say],
-  )
-
   const reveal = useCallback<Store['reveal']>(
-    async (candidate) => {
+    async (candidate, origin) => {
       try {
-        await api.reveal(candidate.id)
+        await api.reveal(candidate.id, origin)
       } catch (error) {
         say(readError(error), { tone: 'warn' })
       }
     },
     [say],
   )
+
+  /**
+   * The list leaves out how a finding is made up; opening one asks for the
+   * rest. What is already known is shown at once.
+   */
+  const openDetail = useCallback<Store['openDetail']>((candidate) => {
+    setDetail(candidate)
+    if (candidate?.target_kind !== 'set') return
+    void api
+      .finding(candidate.id)
+      .then((whole) =>
+        setDetail((current) =>
+          current?.id === whole.id ? { ...current, details: whole.details } : current,
+        ),
+      )
+      .catch(() => undefined)
+  }, [])
 
   const move = useMemo(
     () => ({ snapshot: moveSnapshot, pending: movePending }),
@@ -957,7 +1044,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       findings,
       refreshFindings,
       detail,
-      openDetail: setDetail,
+      openDetail,
       drawer,
       refreshDrawer,
       space,
@@ -985,24 +1072,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       quitting,
       quarantine,
       quarantineGroup,
-      quarantineConfident,
-      quarantineAllConfident,
+      cleanRecommended,
       quarantineMany,
-      emptyDrawer,
       keep,
       ignore,
       restore,
-      removePermanently,
+      removal,
+      askRemoval,
+      confirmRemoval,
+      closeRemoval,
       reveal,
     }),
     [
-      view, go, scan, rummage, cancel, findings, refreshFindings, detail, drawer,
-      refreshDrawer, space, refreshSpace, settings, updateSettings, background,
-      refreshBackground, pauseBackground, setLaunchAtLogin, note, say,
-      dismissNote, move, moving, cancelMove, dismissMove, retryMove, reviewAgain,
-      moveDetailsOpen, review, confirmReview, closeReview, quitting, quarantine, quarantineGroup, quarantineConfident,
-      quarantineAllConfident, quarantineMany, emptyDrawer, keep, ignore, restore,
-      removePermanently, reveal,
+      view, go, scan, rummage, cancel, findings, refreshFindings, detail, openDetail,
+      drawer, refreshDrawer, space, refreshSpace, settings, updateSettings, background,
+      refreshBackground, pauseBackground, setLaunchAtLogin, note, say, dismissNote,
+      move, moving, cancelMove, dismissMove, retryMove, reviewAgain, moveDetailsOpen,
+      review, confirmReview, closeReview, quitting, quarantine, quarantineGroup,
+      cleanRecommended, quarantineMany, keep, ignore, restore, removal, askRemoval,
+      confirmRemoval, closeRemoval, reveal,
     ],
   )
 

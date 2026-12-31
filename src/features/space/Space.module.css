@@ -1,22 +1,20 @@
 /*
  * Where the space went.
  *
- * Laid out to fill the window rather than to run past the bottom of it: a
- * masthead, the band and its legend, then the tallies taking whatever is
- * left. Only the tallies can scroll, and only if a machine ever turns up
- * more categories than this has room for.
+ * A masthead, the band and its legend, then the tallies. It fits the window on
+ * most machines and scrolls as one page on the rest: a developer's disk turns
+ * up more kinds of things than any fixed height has room for.
  */
 .room {
   height: 100%;
-  overflow: hidden;
+  overflow-y: auto;
   padding: var(--step) var(--room);
 }
 
 .inner {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  align-content: start;
   gap: var(--gap);
-  height: 100%;
   max-width: 1500px;
   margin: 0 auto;
 }
@@ -166,17 +164,6 @@
   align-self: start;
 }
 
-/*
- * The tallies take whatever height is left, and are the only thing here that
- * may scroll — and only on a machine with more categories than this has room
- * for, which is not a machine that exists today.
- */
-.section {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  min-height: 0;
-}
-
 .sectionTitle {
   font-family: var(--serif);
   font-size: var(--type-say);
@@ -192,25 +179,22 @@
 }
 
 /*
- * Two columns. Six categories in one column is a long thin list down the left
- * of a wide window; in two it is a block, and each bar still has the width to
+ * As many columns as fit. One is a long thin list down the left of a wide
+ * window; in two or three it is a block, and each bar still has the width to
  * be compared against its neighbours.
  */
 .tallies {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
-  align-content: start;
-  gap: 0 var(--air);
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 0 var(--room);
   list-style: none;
   margin: 0;
   padding: 0;
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .tally {
   display: grid;
-  grid-template-columns: 1fr 120px auto;
+  grid-template-columns: minmax(0, 1fr) 96px 64px;
   align-items: center;
   gap: var(--step);
   width: 100%;
@@ -226,7 +210,7 @@
 }
 
 .tallyLabel {
-  font-size: var(--type-read);
+  font-size: var(--type-body);
 }
 
 .tallyBar {
@@ -256,16 +240,6 @@
   color: var(--ink-faint);
   line-height: var(--leading-normal);
   max-width: 56ch;
-}
-
-.pending {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--close);
-  padding: var(--sky) 0;
-  color: var(--ink-faint);
-  font-size: var(--type-small);
 }
 
 /* ---- asking again --------------------------------------------------------

@@ -48,14 +48,6 @@ pub struct CacheRule {
     /// True when this belongs to the developer-debris opt-in rather than the
     /// default rummage.
     pub developer_only: bool,
-    /// Files changed more recently than this many seconds are left out of the
-    /// reviewed set. Zero means no such rule.
-    ///
-    /// A shared folder like the Windows temp directory is full of files that
-    /// programs are using right now, and old-enough-to-move is not the same as
-    /// safe-to-take: a file someone touched in the last day is a file
-    /// someone may still want.
-    pub settle_secs: i64,
 }
 
 impl CacheRule {
@@ -71,7 +63,6 @@ struct Spec {
     safety: CacheSafety,
     owner_process: Option<&'static str>,
     developer_only: bool,
-    settle_secs: i64,
 }
 
 const fn spec(
@@ -89,27 +80,18 @@ const fn spec(
         safety,
         owner_process,
         developer_only,
-        settle_secs: 0,
     }
 }
 
-/// A day. See [`CacheRule::settle_secs`].
-#[allow(dead_code)]
-const SETTLE_A_DAY: i64 = 86_400;
-
+// What developer tools and game launchers keep is understood piece by piece in
+// `crate::workshop`, and so are temporary files, logs and crash reports. These
+// are the applications for which one folder is one cache.
+//
 // Deliberately absent: Docker. Its credentials live in `~/.docker` and its
 // images live inside `~/Library/Containers`, both of which are protected — and
 // the image store is user data, not a cache.
 #[cfg(target_os = "macos")]
 const SPECS: &[Spec] = &[
-    spec(
-        "Xcode",
-        "Xcode derived data",
-        "Library/Developer/Xcode/DerivedData",
-        CacheSafety::RegeneratesWhenClosed,
-        Some("xcode"),
-        true,
-    ),
     spec(
         "Xcode",
         "iOS device support",
@@ -130,62 +112,6 @@ const SPECS: &[Spec] = &[
         "Homebrew",
         "Homebrew downloads",
         "Library/Caches/Homebrew",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "npm",
-        "npm package cache",
-        ".npm/_cacache",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Yarn",
-        "Yarn cache",
-        "Library/Caches/Yarn",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "pnpm",
-        "pnpm store",
-        "Library/pnpm/store",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "pip",
-        "pip wheel cache",
-        "Library/Caches/pip",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Cargo",
-        "Cargo registry cache",
-        ".cargo/registry/cache",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Gradle",
-        "Gradle build cache",
-        ".gradle/caches/build-cache-1",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Go",
-        "Go build cache",
-        "Library/Caches/go-build",
         CacheSafety::Regenerates,
         None,
         true,
@@ -255,22 +181,6 @@ const SPECS: &[Spec] = &[
         true,
     ),
     spec(
-        "Steam",
-        "Steam shader cache",
-        "Library/Application Support/Steam/steamapps/shadercache",
-        CacheSafety::Regenerates,
-        Some("steam"),
-        false,
-    ),
-    spec(
-        "Steam",
-        "Steam download staging",
-        "Library/Application Support/Steam/steamapps/downloading",
-        CacheSafety::Regenerates,
-        Some("steam"),
-        false,
-    ),
-    spec(
         "Discord",
         "Discord cache",
         "Library/Application Support/discord/Cache",
@@ -282,25 +192,6 @@ const SPECS: &[Spec] = &[
 
 #[cfg(target_os = "windows")]
 const SPECS: &[Spec] = &[
-    Spec {
-        settle_secs: SETTLE_A_DAY,
-        ..spec(
-            "Windows",
-            "Temporary files",
-            "AppData\\Local\\Temp",
-            CacheSafety::Regenerates,
-            None,
-            false,
-        )
-    },
-    spec(
-        "Windows",
-        "Crash dumps",
-        "AppData\\Local\\CrashDumps",
-        CacheSafety::Regenerates,
-        None,
-        false,
-    ),
     spec(
         "Windows",
         "Delivery optimisation",
@@ -340,62 +231,6 @@ const SPECS: &[Spec] = &[
         CacheSafety::Regenerates,
         None,
         false,
-    ),
-    spec(
-        "npm",
-        "npm package cache",
-        "AppData\\Local\\npm-cache",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Yarn",
-        "Yarn cache",
-        "AppData\\Local\\Yarn\\Cache",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "pip",
-        "pip wheel cache",
-        "AppData\\Local\\pip\\Cache",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Cargo",
-        "Cargo registry cache",
-        ".cargo\\registry\\cache",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Gradle",
-        "Gradle build cache",
-        ".gradle\\caches\\build-cache-1",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "NuGet",
-        "NuGet package cache",
-        ".nuget\\packages",
-        CacheSafety::Regenerates,
-        None,
-        true,
-    ),
-    spec(
-        "Go",
-        "Go build cache",
-        "AppData\\Local\\go-build",
-        CacheSafety::Regenerates,
-        None,
-        true,
     ),
     spec(
         "Visual Studio",
@@ -470,7 +305,6 @@ pub fn rules_for_home(home: &Path) -> Vec<CacheRule> {
             safety: s.safety,
             owner_process: s.owner_process,
             developer_only: s.developer_only,
-            settle_secs: s.settle_secs,
         })
         .filter(|rule| rule.path.is_dir())
         .collect()
@@ -488,7 +322,6 @@ pub fn all_rules_for_home(home: &Path) -> Vec<CacheRule> {
             safety: s.safety,
             owner_process: s.owner_process,
             developer_only: s.developer_only,
-            settle_secs: s.settle_secs,
         })
         .collect()
 }

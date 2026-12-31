@@ -49,7 +49,7 @@ impl Detector for CacheDetector {
             if rule.developer_only && !ctx.options.include_developer_debris {
                 continue;
             }
-            if !rule.path.is_dir() {
+            if !rule.path.is_dir() || ctx.is_behind_a_link(&rule.path) {
                 continue;
             }
 
@@ -152,7 +152,6 @@ mod tests {
             safety,
             owner_process: process,
             developer_only: dev,
-            settle_secs: 0,
         }
     }
 

@@ -210,7 +210,7 @@
  * The folder name leads; the path sits underneath.
  *
  * Side by side, a path like ".../Application Support/Steam/steamapps" took
- * the width the label needed and wrapped "Steam library" onto two lines.
+ * the width the label needed and wrapped "Application support" onto two lines.
  * Stacked, the label always has the full row and the path can be elided
  * without touching it.
  */
@@ -365,8 +365,8 @@
 }
 
 .developerPlaces { margin: var(--close) 0 var(--close); }
-.developerPlace { display: flex; justify-content: space-between; gap: var(--close); padding: var(--snug) 0; }
-.developerActions { display: flex; gap: var(--close); margin-top: var(--close); }
+.folder { display: flex; justify-content: space-between; gap: var(--close); padding: var(--snug) 0; }
+.folderActions { display: flex; gap: var(--close); margin: var(--close) 0; }
 
 /* Cache controls inherit the current paper and ink in both themes. */
 .cacheSelect {

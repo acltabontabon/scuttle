@@ -67,7 +67,7 @@ export function Rummage() {
           <div className={styles.heroCopy}>
             <p className={styles.eyebrow}>A little room to breathe</p>
             <h1 className={styles.heroTitle}>Less clutter.<br /><em>More possibility.</em></h1>
-            <p className={styles.heroLine}>Forgotten downloads, old caches, the leftovers of apps long gone. Let Scuttle find what&rsquo;s taking up space.</p>
+            <p className={styles.heroLine}>Builds nobody needs, forgotten downloads, the leftovers of apps and games long gone. Scuttle finds what&rsquo;s taking up space and tells you why.</p>
             <button className={styles.rummage} onClick={() => void rummage()}>
               Rummage <Icon name="arrow" />
             </button>
@@ -90,9 +90,9 @@ export function Rummage() {
         </div>
         <div className={styles.steps}>
           {[
-            ['01', 'Find the forgotten', 'Scuttle looks through familiar folders for things worth a second look.'],
-            ['02', 'You make the call', 'See what turned up, why it was noticed, and choose what stays.'],
-            ['03', 'Keep a way back', 'Moved files wait in the drawer. Restore them while they’re still there.'],
+            ['01', 'Find the forgotten', 'Scuttle looks through your projects and the usual folders for things worth a second look.'],
+            ['02', 'You make the call', 'See what turned up, whose it is and how sure Scuttle is. Then choose what goes.'],
+            ['03', 'Keep a way back', 'What goes waits in the Drawer. Put it back, or remove it for good to get the space.'],
           ].map(([number, title, line]) => (
             <div className={styles.step} key={number}>
               <span className={styles.stepNumber}>{number}</span>

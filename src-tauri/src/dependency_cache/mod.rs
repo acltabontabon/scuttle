@@ -63,8 +63,11 @@ impl Default for Preferences {
     }
 }
 
+/// Like folders to look in, a location is checked when it is chosen, and never
+/// keeps other settings from being saved afterwards.
 pub fn validate_preferences(
     preferences: &mut Preferences,
+    previous: &Preferences,
     protected: &ProtectedPaths,
 ) -> crate::Result<()> {
     preferences.retention_days = policy::retention_days(preferences.retention_days);
@@ -74,7 +77,10 @@ pub fn validate_preferences(
         ));
     }
     for location in &mut preferences.locations {
-        crate::commands::check_scan_root(&location.path, protected)?;
+        if previous.locations.contains(location) {
+            continue;
+        }
+        crate::scanning::roots::check(&location.path, protected)?;
         if protected.is_too_shallow(&location.path) {
             return Err(crate::ScuttleError::Refused(
                 "Choose the cache directory itself, rather than a home or structural folder."
@@ -130,10 +136,12 @@ pub fn locations(home: &Path, extra: &[CacheLocation]) -> Vec<CacheLocation> {
     out
 }
 
-/// Apply even when preview is disabled. Neither old findings nor another
-/// detector may bypass per-artifact protection by moving a store or a parent.
-pub fn protect_managed(protected: &mut ProtectedPaths, locations: &[CacheLocation]) {
-    for location in locations {
+/// Caches a person pointed out, wherever they keep them. Applied even when the
+/// preview is switched off. The usual locations need no rule of their own:
+/// nothing in a tool's own folders is ever judged by anything but the
+/// recogniser for that tool, see [`ProtectedPaths::kept_by_tool`].
+pub fn protect_managed(protected: &mut ProtectedPaths, added: &[CacheLocation]) {
+    for location in added {
         protected.also_protect(
             "Managed dependency cache; inspect it in Settings",
             location.path.clone(),
@@ -200,10 +208,8 @@ pub fn inspect_configured(
     let home = platform.home_dir();
     let roots = if cancelled() {
         Vec::new()
-    } else if settings.developer_roots.is_empty() {
-        crate::scanning::roots::common(platform)
     } else {
-        settings.developer_roots.clone()
+        crate::scanning::roots::projects(platform, settings)
     };
     let mut protected = ProtectedPaths::for_home(&home);
     crate::platform::protect_own_files(&mut protected, platform);

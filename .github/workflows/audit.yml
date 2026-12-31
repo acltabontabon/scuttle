@@ -1,0 +1,72 @@
+name: Dependency advisories
+
+# Asks the npm and RustSec advisory databases about everything in the three
+# lockfiles.
+#
+# Kept apart from ci.yml on purpose. An advisory is published on somebody
+# else's schedule, and one that appears overnight should not turn an unrelated
+# pull request red. It runs when a lockfile changes, once a week, and by hand.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'package-lock.json'
+      - 'www/package-lock.json'
+      - 'src-tauri/Cargo.lock'
+      - '.github/workflows/audit.yml'
+  pull_request:
+    paths:
+      - 'package-lock.json'
+      - 'www/package-lock.json'
+      - 'src-tauri/Cargo.lock'
+      - '.github/workflows/audit.yml'
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm:
+    name: npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.15.1'
+      # Reads the lockfiles only; nothing is installed and no script runs.
+      - run: npm audit
+      - run: npm audit
+        working-directory: www
+
+  cargo:
+    name: Cargo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: '1.101.0'
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}-0.22
+      # Built from crates.io rather than fetched through another action: one
+      # fewer third party with a say in what this repository trusts.
+      - name: Install cargo-audit
+        run: command -v cargo-audit || cargo install cargo-audit --locked --version '^0.22'
+      # Vulnerabilities fail the job. Unmaintained crates are printed and do
+      # not: most arrive through Tauri's Linux stack, which Scuttle does not
+      # build.
+      - run: cargo audit --file src-tauri/Cargo.lock

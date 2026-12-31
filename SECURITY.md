@@ -26,8 +26,9 @@ Treat these as security issues:
   at the destination.
 - **Traversal escaping its roots**, including through links, mount points, or
   `..` handling.
-- **Data leaving the machine.** Scuttle has no network code; any path by which
-  file contents, paths or metadata could leave the machine is a serious bug.
+- **Data leaving the machine.** Scuttle's only network code is the update check;
+  any path by which file contents, paths or metadata could leave the machine is a
+  serious bug.
 - **Privacy in logs.** Full filesystem paths appearing in logs at normal
   levels. Paths identify people, projects and clients.
 
@@ -43,12 +44,14 @@ These hold across releases, and breaking one is a vulnerability:
 
 1. The webview cannot name a path to act on. Every destructive command takes an
    id, and the core re-derives the path and re-validates it.
-2. Every destructive operation re-checks the live filesystem after the scan:
-   existence, type, size, modification time, directory child count, protected
-   rules, containment and links.
-3. Deletion is never a side effect. Findings move to quarantine; permanent
-   removal requires a separate, explicit request, or the retention window
-   closing.
+2. Every destructive operation re-checks the live filesystem after the scan, for
+   each thing right before it moves: existence, type, size, modification time,
+   what is inside, protected rules, containment, links, what somebody decided to
+   keep, and whether a program is using it. What a build tool made is recognised
+   again from the beginning.
+3. Deletion is never a side effect. Findings move to the Drawer; if they cannot,
+   they stay where they are. Permanent removal requires a separate, explicit
+   request, or the retention window closing.
 4. Restore never overwrites.
 5. Scuttle's only network request is the update check (and the download an
    update is chosen for), to GitHub Releases over HTTPS. It sends nothing about

@@ -14,7 +14,7 @@ not more confidence.
 ## Getting set up
 
 ```sh
-npm install
+npm ci
 npm run app:dev          # run the app
 npm test                 # frontend tests
 npm run rust:test        # Rust tests
@@ -51,7 +51,12 @@ representative trees in a temp directory; extend it rather than reaching for
 
 ## Adding a detector
 
-See [docs/writing-a-detector.md](docs/writing-a-detector.md). Briefly:
+See [docs/writing-a-detector.md](docs/writing-a-detector.md). For a build tool, a
+package cache, a coding agent or a game engine, write a *recogniser* instead: one
+function that says what something is, and one entry in a table of tests. Every
+safety question is answered for you.
+
+For anything else, briefly:
 
 1. Implement `Detector` in `src-tauri/src/detectors/`.
 2. Produce `Finding`s with **evidence**. Do not set confidence, risk level or

@@ -11,13 +11,14 @@
  * workbench stays honest about what the core actually produces.
  */
 
+import type { Removal } from '@/app/store'
 import type { BurrowStatus } from '@/features/burrow/phrasing'
 import type {
   BackgroundStatus,
   Candidate,
-  Evidence,
-  Findings,
+  HeldItem,
   FindingResult,
+  HistoryEntry,
   IssueGroup,
   MovePlan,
   MoveReport,
@@ -31,339 +32,124 @@ import type {
   UpdateSnapshot,
 } from '@/lib/types'
 
+import { CANDIDATES } from './findings'
+
+export { CANDIDATES }
+export { EMPTY_FINDINGS, FINDINGS, GLANCE_FINDINGS } from './findings'
+
 const DAY = 86400
 const now = Math.floor(Date.now() / 1000)
 
-function reason(summary: string, weight: number, riskFloor: Evidence['risk_floor'] = null): Evidence {
-  return { kind: { kind: 'FIXTURE' }, summary, weight, negative: weight < 0, risk_floor: riskFloor }
-}
-
-function candidate(partial: Partial<Candidate> & Pick<Candidate, 'id' | 'display_name'>): Candidate {
-  const group = partial.group ?? []
+function held(partial: Partial<HeldItem> & Pick<HeldItem, 'id' | 'display_name' | 'original_path' | 'category' | 'size'>): HeldItem {
   return {
-    // Mirrors `model::group_footprint` on the Rust side: a group is worth the
-    // sum of its members, anything else is worth its own size.
-    group_bytes:
-      group.length > 1
-        ? group.reduce((total, member) => total + member.size, 0)
-        : (partial.size ?? 1024 ** 3),
-    detector: 'ghosts',
-    category: 'ghosts',
-    target_kind: 'directory',
-    path: `/Users/rummager/Library/Application Support/${partial.display_name}`,
-    associated_app: null,
-    size: 1024 ** 3,
-    confidence: 'high',
-    risk: 'low',
-    recommended_action: 'quarantine',
+    finding_id: partial.id,
+    stored_path: `/Users/rummager/Library/Application Support/Scuttle/Quarantine/${partial.id}`,
+    content_hash: null,
     evidence: [],
-    remark: null,
-    modified_unix: now - 142 * DAY,
-    accessed_unix: now - 142 * DAY,
-    created_unix: now - 800 * DAY,
-    group: [],
-    fingerprint: { size: 0, modified_unix: null, is_dir: true, child_count: 4 },
-    assessment: {
-      impact: 'application_data',
-      eligibility: 'by_choice',
-      cautions: [
-        { kind: 'application_data', detail: 'Data an application keeps for itself.' },
-      ],
-      blocked: null,
-    },
+    quarantined_unix: now - 2 * DAY,
+    expires_unix: now + 12 * DAY,
+    status: 'held',
+    resolved_unix: null,
+    mode: 'whole',
+    item_count: 1,
+    keep: false,
+    connected: true,
     ...partial,
   }
 }
 
-const GHOSTS: Candidate[] = [
-  candidate({
-    id: 'g1',
-    display_name: 'Cyberpunk 2077',
-    associated_app: 'Cyberpunk 2077',
-    path: '/Users/rummager/Library/Application Support/Steam/steamapps/common/Cyberpunk 2077',
-    size: 6.4 * 1024 ** 3,
-    remark: 'Steam has no installation of Cyberpunk 2077.\n\n6.40 GB stayed behind, untouched for 142 days.',
-    evidence: [
-      reason('Steam has no installation of Cyberpunk 2077', 35),
-      reason('Untouched for 142 days', 7),
-      reason('Contents look generated — 91% of it is cache and log files', 25),
-      reason('Nothing appears to be using it', 15),
-    ],
-  }),
-  candidate({
-    id: 'g2',
-    display_name: 'com.sublimetext.4',
-    size: 512 * 1024 ** 2,
-    confidence: 'medium',
-    recommended_action: 'review',
-    risk: 'moderate',
-    remark: 'The app is gone.\n\nThis isn’t.\n\n512 MB, last touched 310 days ago.',
-    evidence: [
-      reason('com.sublimetext.4 is not installed', 45),
-      reason('Named for the application id com.sublimetext.4', 25),
-      reason('Untouched for 310 days', 15),
-      reason('2 files in here look like your own work', -70, 'high'),
-    ],
-  }),
-  candidate({
-    id: 'g3',
-    display_name: 'Old Studio RPG',
-    associated_app: 'Old Studio RPG',
-    size: 2.1 * 1024 ** 3,
-    confidence: 'low',
-    risk: 'high',
-    recommended_action: 'inspect_only',
-    remark:
-      'Old Studio RPG is gone, but this is not only leftovers.\n\nThere is something in here that looks like saved progress. Scuttle will not suggest removing it.',
-    evidence: [
-      reason('Old Studio RPG is not installed', 45),
-      reason('Untouched for 400 days', 20),
-      reason('Looks like save data — 9 files in here look like saved progress', -80, 'high'),
-    ],
-  }),
-]
-
-const SCREENSHOTS: Candidate[] = [
-  candidate({
-    id: 's1',
-    detector: 'screenshots',
-    category: 'screenshots',
-    target_kind: 'file',
-    display_name: 'Screenshot 2024-03-08 at 16.41.22.png',
-    path: '/Users/rummager/Desktop/Screenshot 2024-03-08 at 16.41.22.png',
-    size: 88 * 1024 ** 2,
-    confidence: 'high',
-    risk: 'moderate',
-    recommended_action: 'review',
-    remark: '18 screenshots.\n\nAll the same thing.\n\nRough afternoon?',
-    evidence: [
-      reason('18 images here look nearly identical', 30, 'moderate'),
-      reason('Named like a screenshot (screenshot)', 25, 'moderate'),
-      reason('3024x1964 — matches a display, not a camera', 10),
-      reason('Untouched for 208 days', 10),
-    ],
-    group: Array.from({ length: 18 }, (_, i) => ({
-      path: `/Users/rummager/Desktop/Screenshot 2024-03-08 at 16.4${i % 10}.22.png`,
-      size: 5 * 1024 ** 2,
-      modified_unix: now - (208 - i) * DAY,
-      suggested_keep: i === 0,
-    })),
-  }),
-]
-
-const INSTALLERS: Candidate[] = [
-  candidate({
-    id: 'i1',
-    detector: 'installers',
-    category: 'installers',
-    target_kind: 'file',
-    display_name: 'Google Chrome.dmg',
-    path: '/Users/rummager/Downloads/Google Chrome.dmg',
-    associated_app: 'Google Chrome',
-    size: 212 * 1024 ** 2,
-    remark: 'Google Chrome is already installed.\n\nThis arrived 184 days ago.',
-    evidence: [
-      reason('A .dmg installer package', 30),
-      reason('Google Chrome is already installed', 45),
-      reason('Untouched for 184 days', 9),
-    ],
-  }),
-  candidate({
-    id: 'i2',
-    detector: 'installers',
-    category: 'installers',
-    target_kind: 'file',
-    display_name: 'Chrome (4).dmg',
-    path: '/Users/rummager/Downloads/Chrome (4).dmg',
-    associated_app: 'Google Chrome',
-    size: 208 * 1024 ** 2,
-    remark: 'You downloaded this 5 times.\n\nScuttle counted twice to be sure.',
-    evidence: [
-      reason('A .dmg installer package', 30),
-      reason('Google Chrome is already installed', 45),
-      reason('A newer copy exists: Google Chrome.dmg', 35),
-    ],
-  }),
-]
-
-const HEAVY: Candidate[] = [
-  candidate({
-    id: 'h1',
-    detector: 'heavy',
-    category: 'heavy_strays',
-    target_kind: 'file',
-    display_name: 'android-studio-backup.zip',
-    path: '/Users/rummager/Downloads/android-studio-backup.zip',
-    size: 18.7 * 1024 ** 3,
-    confidence: 'medium',
-    risk: 'high',
-    recommended_action: 'inspect_only',
-    remark:
-      '18.7 GB, last touched 334 days ago.\n\nScuttle isn’t calling this junk. But that’s a lot of storage.',
-    evidence: [reason('18.7 GB on disk', 10), reason('Untouched for 334 days', 16)],
-  }),
-]
-
-const COPIES: Candidate[] = [
-  candidate({
-    id: 'c1',
-    detector: 'duplicates',
-    category: 'copies',
-    target_kind: 'file',
-    display_name: 'quarterly-report.pdf',
-    path: '/Users/rummager/Downloads/archive/quarterly-report.pdf',
-    size: 42 * 1024 ** 2,
-    confidence: 'high',
-    risk: 'moderate',
-    recommended_action: 'review',
-    remark: 'There are 3 of these.\n\nSpread across 3 folders. 84 MB of it is repetition.',
-    evidence: [reason('2 other byte-identical copies exist', 50), reason('Untouched for 190 days', 9)],
-    group: [
-      { path: '/Users/rummager/Downloads/quarterly-report.pdf', size: 42 * 1024 ** 2, modified_unix: now - 20 * DAY, suggested_keep: true },
-      { path: '/Users/rummager/Downloads/archive/quarterly-report.pdf', size: 42 * 1024 ** 2, modified_unix: now - 190 * DAY, suggested_keep: false },
-      { path: '/Users/rummager/Desktop/quarterly-report (1).pdf', size: 42 * 1024 ** 2, modified_unix: now - 120 * DAY, suggested_keep: false },
-    ],
-  }),
-]
-
-const CACHES: Candidate[] = [
-  candidate({
-    id: 'k1',
-    detector: 'caches',
-    category: 'caches',
-    display_name: 'Slack cache',
-    associated_app: 'Slack',
-    path: '/Users/rummager/Library/Application Support/Slack/Cache',
-    size: 1.4 * 1024 ** 3,
-    remark: '1.40 GB of Slack cache.\n\nRebuilt automatically, but the app should be closed first.',
-    evidence: [
-      reason('A known cache location for Slack', 55),
-      reason('Slack rebuilds this when it needs it', 30),
-      reason('Nothing appears to be using it', 15),
-    ],
-  }),
-]
-
-const ODDMENTS: Candidate[] = [
-  candidate({
-    id: 'o1',
-    detector: 'ghosts',
-    category: 'oddments',
-    display_name: 'vendor-dump-2019',
-    path: '/Users/rummager/Library/Application Support/vendor-dump-2019',
-    size: 900 * 1024 ** 2,
-    confidence: 'low',
-    risk: 'moderate',
-    recommended_action: 'inspect_only',
-    remark: '900 MB, untouched for 612 days.\n\nScuttle has no idea what this is.\n\nYou decide.',
-    evidence: [
-      reason('Scuttle is not sure what this is — nothing installed claims this folder', 0, 'moderate'),
-      reason('Untouched for 612 days', 25),
-      reason('900 MB on disk', 10),
-    ],
-  }),
-]
-
-function pile(items: Candidate[]) {
-  return {
-    category: items[0]!.category,
-    title: {
-      ghosts: 'Ghosts',
-      screenshots: 'Screenshots',
-      installers: 'Installers',
-      heavy_strays: 'Heavy strays',
-      copies: 'Copies',
-      caches: 'Caches',
-      developer_debris: 'Developer debris',
-      oddments: 'Oddments',
-    }[items[0]!.category],
-    bytes: items.reduce((total, item) => total + item.size, 0),
-    count: items.length,
-    actionable: items.filter((item) => item.recommended_action !== 'inspect_only').length,
-    confident_count: items.filter((item) => item.recommended_action === 'quarantine').length,
-    confident_bytes: items
-      .filter((item) => item.recommended_action === 'quarantine')
-      .reduce((total, item) => total + item.size, 0),
-    items,
-  }
-}
-
-export const FINDINGS: Findings = {
-  scan_id: 'preview',
-  finished_unix: now - 60,
-  piles: [
-    pile(GHOSTS),
-    pile(HEAVY),
-    pile(SCREENSHOTS),
-    pile(INSTALLERS),
-    pile(CACHES),
-    pile(COPIES),
-    pile(ODDMENTS),
-  ],
-  total_bytes: 29.5 * 1024 ** 3,
-  reclaimable_bytes: 8.6 * 1024 ** 3,
-  files_seen: 184_233,
-  hiccups: { permission_denied: 12, vanished: 3, unreadable: 0, loops_avoided: 0 },
-  has_rummaged: true,
-  kind: 'full',
-  cancelled: false,
-}
-
-/** The same floor, but after a background check rather than a rummage. */
-export const GLANCE_FINDINGS: Findings = {
-  ...FINDINGS,
-  kind: 'glance',
-  // A background check reads no file contents, so these two piles cannot be
-  // there. The fixture has to agree, or the preview shows a screen the
-  // application can never produce.
-  piles: FINDINGS.piles.filter(
-    (pile) => pile.category !== 'copies' && pile.category !== 'screenshots',
-  ),
-}
-
-export const EMPTY_FINDINGS: Findings = {
-  ...FINDINGS,
-  piles: [],
-  total_bytes: 0,
-  reclaimable_bytes: 0,
-}
-
 export const DRAWER: QuarantineView = {
   retention_days: 14,
-  held_bytes: 6.9 * 1024 ** 3,
+  held_bytes: 24.6 * 1024 ** 3,
+  released_bytes: 61.3 * 1024 ** 3,
   items: [
-    {
+    held({
       id: 'q1',
-      finding_id: 'g1',
-      original_path: '/Users/rummager/Library/Application Support/Steam/steamapps/common/Cyberpunk 2077',
-      stored_path: '/Users/rummager/Library/Application Support/Scuttle/Quarantine/q1/Cyberpunk 2077',
-      display_name: 'Cyberpunk 2077',
-      category: 'ghosts',
-      size: 6.4 * 1024 ** 3,
-      content_hash: null,
-      evidence: [],
-      quarantined_unix: now - 2 * DAY,
-      expires_unix: now + 12 * DAY,
-      status: 'held',
-      resolved_unix: null,
-    },
-    {
+      display_name: 'silakbo: debug output from another Rust version',
+      original_path: '/Users/rummager/Code/silakbo/target/debug',
+      category: 'developer_debris',
+      size: 11.2 * 1024 ** 3,
+      mode: 'parts',
+      item_count: 214,
+    }),
+    held({
       id: 'q2',
-      finding_id: 'i1',
-      original_path: '/Users/rummager/Downloads/Google Chrome.dmg',
-      stored_path: '/Users/rummager/Library/Application Support/Scuttle/Quarantine/q2/Google Chrome.dmg',
+      display_name: 'silakbo-fix-audio: debug build',
+      original_path: '/Users/rummager/Code/silakbo/.claude/worktrees/fix-audio/target/debug',
+      category: 'developer_debris',
+      size: 9.8 * 1024 ** 3,
+    }),
+    held({
+      id: 'q3',
       display_name: 'Google Chrome.dmg',
+      original_path: '/Users/rummager/Downloads/Google Chrome.dmg',
       category: 'installers',
       size: 212 * 1024 ** 2,
-      content_hash: 'ab12',
-      evidence: [],
       quarantined_unix: now - 13 * DAY,
       expires_unix: now + 1 * DAY,
-      status: 'held',
-      resolved_unix: null,
-    },
+    }),
+    held({
+      id: 'q4',
+      display_name: 'com.sublimetext.4',
+      original_path: '/Users/rummager/Library/Application Support/com.sublimetext.4',
+      category: 'ghosts',
+      size: 512 * 1024 ** 2,
+      keep: true,
+    }),
+    held({
+      id: 'q5',
+      display_name: 'Cyberpunk 2077: shader cache',
+      original_path: '/Volumes/Games/SteamLibrary/steamapps/shadercache/1091500',
+      category: 'games',
+      size: 1.6 * 1024 ** 3,
+      connected: false,
+    }),
+    held({
+      id: 'q6',
+      display_name: 'Larawan: left by a player build',
+      original_path: '/Volumes/Studio/Games/Larawan/Temp',
+      category: 'game_dev',
+      size: 1.3 * 1024 ** 3,
+      status: 'removing',
+    }),
   ],
 }
+
+export const HISTORY: HistoryEntry[] = (
+  [
+    ['quarantine', 'held', 'silakbo: debug output from another Rust version', 'developer_debris', 11.2 * 1024, 0],
+    ['quarantine', 'held', 'silakbo-fix-audio: debug build', 'developer_debris', 9.8 * 1024, 0],
+    ['restore', 'restored', 'Isla: Unity imported assets', 'game_dev', 6.4 * 1024, 3],
+    ['remove', 'removed permanently', 'talaan: release build files', 'developer_debris', 3.1 * 1024, 9],
+    ['remove', 'expired', 'Slack-4.47.65.dmg', 'installers', 178, 12],
+  ] as const
+).map(([action, outcome, display_name, category, mb, days], n) => ({
+  id: `h${n}`,
+  action,
+  display_name,
+  category,
+  size: mb * 1024 ** 2,
+  at_unix: now - days * DAY,
+  outcome,
+}))
+
+/** Six things about to go for good, and the same halfway through. */
+export const REMOVAL_SCENES: { id: string; label: string; removal: Removal }[] = [
+  {
+    id: 'removal',
+    label: 'Removing: before',
+    removal: { items: DRAWER.items.filter((item) => item.connected), running: false, progress: null },
+  },
+  {
+    id: 'removal-running',
+    label: 'Removing: under way',
+    removal: {
+      items: DRAWER.items.filter((item) => item.connected),
+      running: true,
+      progress: { done: 2, total: 5, bytes: 21 * 1024 ** 3 },
+    },
+  },
+]
 
 export const SPACE: SpaceOverview = {
   volume_total: 994 * 1024 ** 3,
@@ -382,12 +168,15 @@ export const SPACE: SpaceOverview = {
     { label: 'Documents', bytes: 4 * 1024 ** 3, complete: true },
   ],
   worth_checking: [
-    { category: 'heavy_strays', label: 'Heavy strays', bytes: 47 * 1024 ** 3, count: 22 },
-    { category: 'installers', label: 'Installers', bytes: 11 * 1024 ** 3, count: 26 },
-    { category: 'ghosts', label: 'Ghosts', bytes: 8 * 1024 ** 3, count: 11 },
-    { category: 'caches', label: 'Caches', bytes: 6 * 1024 ** 3, count: 7 },
+    { category: 'developer_debris', label: 'Developer builds', bytes: 62 * 1024 ** 3, count: 41 },
+    { category: 'heavy_strays', label: 'Large files', bytes: 47 * 1024 ** 3, count: 22 },
+    { category: 'game_dev', label: 'Game development', bytes: 16 * 1024 ** 3, count: 5 },
+    { category: 'installers', label: 'Installers and archives', bytes: 11 * 1024 ** 3, count: 26 },
+    { category: 'dev_caches', label: 'Development caches', bytes: 9 * 1024 ** 3, count: 7 },
+    { category: 'ghosts', label: 'Application leftovers', bytes: 8 * 1024 ** 3, count: 11 },
+    { category: 'caches', label: 'Application caches', bytes: 6 * 1024 ** 3, count: 7 },
     { category: 'screenshots', label: 'Screenshots', bytes: 2 * 1024 ** 3, count: 412 },
-    { category: 'copies', label: 'Copies', bytes: 1024 ** 3 / 2, count: 3 },
+    { category: 'copies', label: 'Duplicates', bytes: 1024 ** 3 / 2, count: 3 },
   ],
   reclaimable_estimate: 43 * 1024 ** 3,
   has_findings: true,
@@ -397,7 +186,8 @@ export const SPACE: SpaceOverview = {
 
 export const SETTINGS: Settings = {
   scan_roots: [],
-  include_developer_debris: false,
+  added_roots: [],
+  look_in_projects: true,
   developer_roots: [],
   developer_stale_days: 14,
   dependency_caches: { enabled: false, retention_days: 90, locations: [] },
@@ -429,8 +219,6 @@ export const BACKGROUND_STATUS: BackgroundStatus = {
   pending_review: null,
   waiting_because: 'Background checks are off.',
 }
-
-export const CANDIDATES = [...GHOSTS, ...SCREENSHOTS, ...INSTALLERS, ...HEAVY, ...COPIES, ...CACHES, ...ODDMENTS]
 
 
 // ---- a move into the drawer, at each moment worth looking at ---------------
@@ -657,6 +445,8 @@ function planned(partial: Partial<PlannedItem> & Pick<PlannedItem, 'finding_id' 
     shape: 'file',
     size: 120 * 1024 ** 2,
     contains: null,
+    pieces: [],
+    cost: null,
     confidence: 'high',
     reasons: [],
     remark: null,
@@ -665,12 +455,53 @@ function planned(partial: Partial<PlannedItem> & Pick<PlannedItem, 'finding_id' 
     cautions: [],
     status: 'ready',
     note: null,
+    look_again: false,
     kept_until_removed: true,
     ...partial,
   }
 }
 
+/** How many things would be inside, had anybody built this. */
+function invented(c: Candidate): number | null {
+  if (c.target_kind === 'file') return null
+  if (c.target_kind === 'set') return c.details.parts.length || Math.ceil(c.size / (128 * 1024 ** 2))
+  return Math.ceil(c.size / 190_000)
+}
+
+/** What "clean up what's recommended" shows for the findings in the workbench. */
+function recommended(): MovePlan {
+  const items = CANDIDATES.filter((c) => c.assessment.eligibility === 'suggested').map((c) =>
+    planned({
+      finding_id: c.id,
+      display_name: c.display_name,
+      path: c.path,
+      shape: c.target_kind === 'set' ? 'pieces' : c.target_kind === 'file' ? 'file' : 'folder',
+      size: c.size,
+      contains: invented(c),
+      pieces: c.details.parts.slice(0, 12).map((part) => part.rel),
+      cost: c.details.cost,
+      impact: c.assessment.impact,
+      eligibility: 'suggested',
+      kept_until_removed: false,
+      reasons: c.evidence.map((e) => ({ summary: e.summary, negative: e.negative })),
+    }),
+  )
+  return {
+    items,
+    cautions: [],
+    ready: items.length,
+    ready_bytes: items.reduce((total, item) => total + item.size, 0),
+    drawers: [
+      '/Users/rummager/Library/Application Support/Scuttle/Quarantine',
+      '/Volumes/Studio/.scuttle-drawer',
+      '/Volumes/Games/.scuttle-drawer',
+    ],
+    retention_days: 14,
+  }
+}
+
 export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
+  { id: 'recommended', label: "Review: what's recommended", plan: recommended() },
   {
     id: 'batch',
     label: 'Review: a batch with cautions',
@@ -727,6 +558,18 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
           eligibility: 'blocked',
           note: 'This folder contains something protected (SSH keys). Moving the folder would move that too, so Scuttle will not.',
         }),
+        planned({
+          finding_id: 'r6',
+          display_name: 'com.oldstudio.viewer',
+          path: '/Users/rummager/Library/Application Support/com.oldstudio.viewer',
+          shape: 'folder',
+          contains: 96,
+          size: 310 * 1024 ** 2,
+          impact: 'application_data',
+          status: 'refused',
+          look_again: true,
+          note: 'Something in com.oldstudio.viewer changed since Scuttle looked. Look again before moving it.',
+        }),
       ],
       cautions: [
         { kind: 'recently_changed', headline: 'Some of this changed recently. You may still be using it.', count: 1 },
@@ -734,7 +577,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
       ],
       ready: 3,
       ready_bytes: 6.5 * 1024 ** 3,
-      drawer: '/Users/rummager/Library/Application Support/Scuttle/Quarantine',
+      drawers: ['/Users/rummager/Library/Application Support/Scuttle/Quarantine'],
       retention_days: 14,
     },
   },
@@ -767,7 +610,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
       ],
       ready: 1,
       ready_bytes: 412 * 1024 ** 2,
-      drawer: 'C:\\Users\\rummager\\AppData\\Local\\Scuttle\\Quarantine',
+      drawers: ['C:\\Users\\rummager\\AppData\\Local\\Scuttle\\Quarantine'],
       retention_days: 14,
     },
   },
@@ -789,7 +632,7 @@ export const REVIEW_SCENES: { id: string; label: string; plan: MovePlan }[] = [
       cautions: [],
       ready: 0,
       ready_bytes: 0,
-      drawer: '/drawer',
+      drawers: ['/drawer'],
       retention_days: 14,
     },
   },

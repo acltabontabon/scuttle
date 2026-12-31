@@ -5,7 +5,7 @@ import { bytes } from '@/lib/format'
 import type { Opportunity, OrganizationBatch, OrganizationInventory, OrganizationKind, OrganizationPlan, OrganizationPreference } from './types'
 import styles from './Organization.module.css'
 
-export function organizationError(error: unknown): string {
+function organizationError(error: unknown): string {
   return typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : String(error)
 }
 const noun = (kind: OrganizationKind, count: number) => count === 1 ? kind.slice(0, -1) : kind
@@ -170,7 +170,7 @@ export function Organization({ kind }: { kind: OrganizationKind }) {
   </div>
 }
 
-export function BatchResult({ initial, onFinished, onReviewRemaining, focusOnMount = false }: { initial: OrganizationBatch; onFinished?: () => void; onReviewRemaining?: () => void; focusOnMount?: boolean }) {
+function BatchResult({ initial, onFinished, onReviewRemaining, focusOnMount = false }: { initial: OrganizationBatch; onFinished?: () => void; onReviewRemaining?: () => void; focusOnMount?: boolean }) {
   const [batch, setBatch] = useState(initial)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)

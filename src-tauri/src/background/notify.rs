@@ -131,6 +131,16 @@ fn plural(category: Category, count: usize) -> &'static str {
         Category::Caches => "caches",
         Category::DeveloperDebris if one => "build folder",
         Category::DeveloperDebris => "build folders",
+        Category::DevCaches if one => "development cache",
+        Category::DevCaches => "development caches",
+        Category::AgentLeftovers if one => "leftover from a coding agent",
+        Category::AgentLeftovers => "leftovers from coding agents",
+        Category::GameDev if one => "game development cache",
+        Category::GameDev => "game development caches",
+        Category::Games if one => "leftover from a removed game",
+        Category::Games => "leftovers from removed games",
+        Category::Temporary if one => "temporary file",
+        Category::Temporary => "temporary files",
         Category::Oddments if one => "oddment",
         Category::Oddments => "oddments",
     }
@@ -164,6 +174,9 @@ mod tests {
             evidence: Vec::new(),
             group: Vec::new(),
             assessment: Default::default(),
+            details: Default::default(),
+            within: None,
+            kept_inside: Vec::new(),
         }
     }
 

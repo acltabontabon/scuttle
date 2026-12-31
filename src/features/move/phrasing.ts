@@ -1,4 +1,12 @@
-import type { FailureKind, FindingResult, IssueGroup, MoveReport, NextStep } from '@/lib/types'
+import { allOf, bytes, capital } from '@/lib/format'
+import type {
+  FailureKind,
+  FindingResult,
+  IssueGroup,
+  MoveReport,
+  NextStep,
+  PutBack,
+} from '@/lib/types'
 
 /**
  * What to say about a move, in Scuttle's voice.
@@ -25,7 +33,7 @@ export interface Outcome {
 const CHANGED: ReadonlySet<FailureKind> = new Set(['stale', 'replaced', 'missing'])
 
 /** How many things failed for each reason, across every finding. */
-export function tallyKinds(report: MoveReport): Map<FailureKind, number> {
+function tallyKinds(report: MoveReport): Map<FailureKind, number> {
   const kinds = new Map<FailureKind, number>()
   for (const finding of report.findings) {
     for (const group of finding.issues) {
@@ -56,15 +64,29 @@ function nounFor(report: MoveReport, n: number): string {
   return allFiles ? plural(n, 'file', 'files') : plural(n, 'item', 'items')
 }
 
+/**
+ * What moved, counted the way it was picked: by finding. Only the files of one
+ * shared folder are counted as files, because those really went one by one.
+ */
 function leadFor(report: MoveReport): string | null {
-  const moved = report.moved_files
-  if (moved === 0) return null
   const movers = report.findings.filter((f) => f.moved > 0)
+  if (movers.length === 0) return null
   const only = movers.length === 1 ? movers[0]! : null
-  if (only && only.unit === 'item' && moved === 1) {
-    return `Moved ${only.display_name} into Drawer.`
+  if (only?.unit === 'files') {
+    return `Moved ${num(only.moved)} ${plural(only.moved, 'file', 'files')} to the Drawer.`
   }
-  return `Moved ${num(moved)} ${nounFor(report, moved)} into Drawer.`
+  return only
+    ? `Moved ${only.display_name} to the Drawer.`
+    : `Moved ${num(movers.length)} things to the Drawer.`
+}
+
+/** Moved is not freed, and this is where somebody would otherwise think so. */
+function heldLine(report: MoveReport): string | null {
+  return report.moved_bytes > 0
+    ? `Still taking up ${bytes(report.moved_bytes)} there until you remove ${
+        report.findings.filter((f) => f.moved > 0).length === 1 ? 'it' : 'them'
+      } for good.`
+    : null
 }
 
 /**
@@ -101,7 +123,7 @@ function reasonsFor(report: MoveReport): string[] {
   }
 
   if ((kinds.get('no_space') ?? 0) > 0) {
-    reasons.push("The drawer's drive is full. Free some space, then try again.")
+    reasons.push("The Drawer's drive is full. Free some space, then try again.")
   }
 
   const crossDrive = kinds.get('cross_volume_refused') ?? 0
@@ -155,7 +177,7 @@ export function describeReport(report: MoveReport): Outcome {
     const headline =
       moved === 0
         ? 'Stopped before anything moved.'
-        : `Stopped. Moved ${num(moved)} ${nounFor(report, moved)} into Drawer; ${num(left)} left where ${plural(left, 'it was', 'they were')}.`
+        : `Stopped. Moved ${num(moved)} ${nounFor(report, moved)} to the Drawer; ${num(left)} left where ${plural(left, 'it was', 'they were')}.`
     return { headline, tone: 'plain', retryIds, reviewIds, hasDetails }
   }
 
@@ -164,7 +186,7 @@ export function describeReport(report: MoveReport): Outcome {
 
   if (report.outcome === 'completed' && reasons.length === 0) {
     return {
-      headline: lead ?? 'Nothing needed moving.',
+      headline: [lead ?? 'Nothing needed moving.', heldLine(report)].filter(Boolean).join(' '),
       tone: 'plain',
       retryIds,
       reviewIds,
@@ -179,6 +201,33 @@ export function describeReport(report: MoveReport): Outcome {
   return { headline, tone: 'warn', retryIds, reviewIds, hasDetails }
 }
 
+/** How putting things back went. `whole` is whether all of it is back. */
+export function describeReturn(all: readonly PutBack[]): { text: string; whole: boolean } {
+  const back = all.filter(({ outcome }) => outcome?.remaining === 0)
+  const short = all.find(({ outcome }) => outcome?.remaining !== 0)
+  if (short) {
+    if (all.length > 1) {
+      const why = short.refusal?.message ?? 'Some of it could not go back and is still in the Drawer.'
+      return { text: `${back.length} of ${all.length} put back. ${why}`, whole: false }
+    }
+    const { restored = 0, remaining = 0 } = short.outcome ?? {}
+    const left = `${num(remaining)} could not go back and ${plural(remaining, 'is', 'are')} still in the Drawer.`
+    const text = short.refusal?.message ?? `Put back ${num(restored)} of ${num(restored + remaining)}. ${left}`
+    return { text, whole: false }
+  }
+  const renamed = back.filter(({ outcome }) => outcome?.renamed).length
+  if (all.length === 1) {
+    const text = renamed
+      ? 'Something was already there, so it went back under a new name.'
+      : 'Back where it came from.'
+    return { text, whole: true }
+  }
+  const beside = renamed
+    ? ` Something was already there for ${num(renamed)} of them, so ${plural(renamed, 'that one has', 'those have')} a new name.`
+    : ''
+  return { text: capital(`${allOf(all.length)} are back where they came from.${beside}`), whole: true }
+}
+
 /** What a person could do about a kind of failure, as a sentence. */
 export function adviceFor(step: NextStep): string {
   switch (step) {
@@ -187,7 +236,7 @@ export function adviceFor(step: NextStep): string {
     case 'retry':
       return 'These can be tried again.'
     case 'free_space':
-      return 'Free some space on the drive that holds the drawer, then try again.'
+      return 'Free some space on the drive that holds the Drawer, then try again.'
     case 'close_app':
       return 'Close whatever is using them, then try again.'
     case 'leave_alone':

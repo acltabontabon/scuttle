@@ -47,11 +47,11 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> std::result::Result<(), Box<dyn std:
     let menu = menu(app, "Nothing to report yet.", false)?;
 
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon()?)
         // macOS recolours a template image for light and dark menu bars, and
-        // for when the menu is open. Setting this is the difference between an
-        // icon that belongs there and a small coloured sticker.
-        .icon_as_template(cfg!(target_os = "macos"))
+        // for when the menu is open. That is the difference between an icon
+        // that belongs there and a small coloured sticker. Elsewhere this is
+        // an ordinary icon.
+        .icon_templated(icon()?)
         .tooltip("Scuttle")
         .menu(&menu)
         // Left opens the burrow; the menu stays one right click away, the

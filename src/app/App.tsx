@@ -5,8 +5,8 @@ import { Detail } from '@/features/detail/Detail'
 import { MoveIndicator } from '@/features/move/MoveIndicator'
 import { Review } from '@/features/move/Review'
 import { Findings } from '@/features/findings/Findings'
-import { PileView } from '@/features/findings/PileView'
 import { Drawer } from '@/features/quarantine/Drawer'
+import { Removal } from '@/features/quarantine/Removal'
 import { Rummage } from '@/features/rummage/Rummage'
 import { Settings } from '@/features/settings/Settings'
 import { Space } from '@/features/space/Space'
@@ -20,7 +20,7 @@ import styles from './App.module.css'
 
 /**
  * Scan, Drawer and Settings are always reachable. Findings and Space become
- * useful after the first rummage, with Findings also active inside a category.
+ * useful after the first rummage.
  */
 const NAV: { view: View; label: string; available: (state: NavState) => boolean }[] = [
   { view: { name: 'home' }, label: 'Scan', available: () => true },
@@ -112,9 +112,7 @@ export function App() {
       case 'home':
         return <Rummage />
       case 'findings':
-        return <Findings />
-      case 'pile':
-        return <PileView key={`${view.category}:${view.preselect ?? 'all'}`} category={view.category} preselect={view.preselect} />
+        return <Findings category={view.category} level={view.level} />
       case 'organize':
         return <Organization key={view.kind} kind={view.kind} />
       case 'organization_history':
@@ -162,10 +160,10 @@ export function App() {
               <button
                 key={label}
                 className={styles.navLink}
-                aria-current={view.name === target.name || (['pile', 'organize', 'organization_history'].includes(view.name) && target.name === 'findings') ? 'page' : undefined}
+                aria-current={view.name === target.name || (['organize', 'organization_history'].includes(view.name) && target.name === 'findings') ? 'page' : undefined}
                 onClick={() => go(target)}
               >
-                <Icon name={target.name === 'home' ? 'scan' : target.name === 'pile' || target.name === 'organize' || target.name === 'organization_history' ? 'findings' : target.name} size={16} />
+                <Icon name={target.name === 'home' ? 'scan' : target.name === 'organize' || target.name === 'organization_history' ? 'findings' : target.name} size={16} />
                 {label}
                 {target.name === 'drawer' && heldCount > 0 && (
                   <span className={styles.navCount}>{heldCount}</span>
@@ -181,6 +179,7 @@ export function App() {
 
       <Detail />
       <Review />
+      <Removal />
 
       {store.quitting && (
         <div className={styles.note} data-tone="plain" role="status">
@@ -194,17 +193,18 @@ export function App() {
       {note && (
         <div className={styles.note} data-tone={note.tone} role="status" key={note.id}>
           <span className={styles.noteText}>{note.text}</span>
-          {note.action && (
+          {note.actions?.map((action) => (
             <button
+              key={action.label}
               className={styles.noteAction}
               onClick={() => {
-                note.action?.run()
                 dismissNote()
+                action.run()
               }}
             >
-              {note.action.label}
+              {action.label}
             </button>
-          )}
+          ))}
           <button className={styles.noteDismiss} onClick={dismissNote} aria-label="Dismiss">
             ×
           </button>

@@ -8,11 +8,15 @@
 //! filesystem I/O, and identity checks come before anything is touched.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::assess::{self, Assessment, Caution, CautionKind, Eligibility};
+use super::claims;
 use super::paths::{self};
 use super::protected::ProtectedPaths;
+use crate::clock::{now_ns, now_unix};
 use crate::error::{Result, ScuttleError};
+use crate::evidence::{Evidence, EvidenceKind};
 use crate::model::{CleanupCandidate, Risk, StateFingerprint, TargetKind};
 use crate::platform::installations::CONTAINED_DEPTH;
 use crate::platform::InstallAreas;
@@ -62,14 +66,29 @@ pub struct ActionContext<'a> {
     /// The roots the user actually asked Scuttle to look at. Nothing outside
     /// them can be acted on, whatever a stored finding claims.
     pub allowed_roots: &'a [PathBuf],
+    /// Single folders outside those roots that projects inside them build
+    /// into. Each may move as a whole; what is around it is out of reach.
+    pub build_folders: &'a [PathBuf],
     /// Whether Scuttle decided this or a person did, and how specifically.
     pub bidding: Bidding,
     /// Cautions the person accepted for this batch, by kind.
     pub acknowledged: &'a [CautionKind],
     /// Where applications live, to recognise one the stored finding did not.
     pub installs: &'a InstallAreas,
-    /// Live process checks for developer output; absent means unknown.
-    pub developer_platform: Option<&'a dyn crate::platform::PlatformService>,
+    /// The computer as it is now: what is running, where tools keep things.
+    /// Without it, nobody knows, and not knowing is a reason to refuse.
+    pub platform: Option<&'a dyn crate::platform::PlatformService>,
+    /// Set once whoever asked no longer wants the answer.
+    pub cancel: Option<&'a AtomicBool>,
+    /// What was already found out for the same preview. Never given for a
+    /// move, which looks at everything again right before it touches it.
+    pub glance: Option<&'a crate::workshop::Glance>,
+}
+
+impl ActionContext<'_> {
+    pub fn cancelled(&self) -> bool {
+        self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+    }
 }
 
 /// Re-check a stored finding against the world as it is *now*.
@@ -84,25 +103,59 @@ pub fn authorize(
     let assessment = assess_live(candidate, ctx);
     permit(candidate, &assessment, ctx)?;
 
-    authorize_path(&path, candidate.target_kind, ctx)?;
-    if candidate.category == crate::model::Category::DeveloperDebris {
-        crate::detectors::developer::revalidate(candidate, ctx)?;
+    if candidate.target_kind == TargetKind::Set {
+        authorize_parts(candidate, ctx)?;
+    } else {
+        authorize_path(&path, candidate.target_kind, ctx)?;
     }
 
-    // 5b. A folder moves with everything in it, so a folder holding something
-    //     protected is as off limits as the protected thing.
+    // 5b. Something Scuttle recognised has to be recognised again, from
+    //     nothing, with the same contents. That covers everything inside it,
+    //     and what is running right now.
+    if candidate.is_recognised() {
+        crate::workshop::revalidate(candidate, ctx)?;
+        return Ok(AuthorizedTarget {
+            observed: observe(&path)?,
+            kind: candidate.target_kind,
+            path,
+            assessment,
+        });
+    }
+
+    // 5c. What a tool manages by itself is never taken apart from outside. An
+    //     old finding from before Scuttle knew the tool ends here.
+    if let Some(tool) = ctx.protected.kept_by_tool(&path) {
+        return Err(ScuttleError::Refused(format!(
+            "{tool} manages what is in here by itself. Scuttle will not take parts of it away."
+        )));
+    }
+
+    // 5d. What was said about applications has to be so still.
+    claims::check_applications(candidate, ctx)?;
+
+    // 6. Is this still the same thing Scuttle looked at? For a folder that
+    //    means everything in it.
+    let observed = observe(&path)?;
     if candidate.target_kind == TargetKind::Directory {
-        if let Some((rule, _)) = ctx.protected.first_protected_descendant(&path, &|| false) {
-            return Err(ScuttleError::Refused(format!(
-                "This folder contains something protected ({rule}). Moving the folder would \
-                 move that too, so Scuttle will not."
-            )));
+        claims::check_folder(candidate, &path, ctx)?;
+    } else {
+        check_unchanged(&candidate.fingerprint, &observed, &path)?;
+    }
+
+    // 7. An archive only goes because everything in it stays. A preview goes by
+    //    names and sizes; the move itself reads what is there once more.
+    let was_unpacked = |e: &Evidence| matches!(e.kind, EvidenceKind::AlreadyUnpacked { .. });
+    if candidate.evidence.iter().any(was_unpacked) {
+        let read = ctx.glance.is_none();
+        let cancel = || ctx.cancelled();
+        if crate::detectors::archives::unpacked_beside(&path, read, &cancel).is_none() {
+            return Err(ScuttleError::Stale(
+                "What was unpacked from this is not all there any more, or has changed. \
+                 Look again before moving it."
+                    .into(),
+            ));
         }
     }
-
-    // 6. Identity: is this still the same thing Scuttle looked at?
-    let observed = observe(&path)?;
-    check_unchanged(&candidate.fingerprint, &observed, &path)?;
 
     Ok(AuthorizedTarget {
         path,
@@ -110,6 +163,47 @@ pub fn authorize(
         observed,
         assessment,
     })
+}
+
+/// Every piece of a set, on its own terms. The folder they share stays where
+/// it is, so it only has to be the folder it was.
+fn authorize_parts(candidate: &CleanupCandidate, ctx: &ActionContext<'_>) -> Result<()> {
+    let base = paths::normalize(&candidate.path);
+    if candidate.details.parts.is_empty() {
+        return Err(ScuttleError::Stale(
+            "Scuttle no longer knows which parts of this to move. Look again.".into(),
+        ));
+    }
+    match std::fs::symlink_metadata(&base) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(ScuttleError::Stale(
+                "This is no longer the folder it was when Scuttle found it. Look again.".into(),
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ScuttleError::Stale(
+                "This is already gone. Nothing to do.".into(),
+            ))
+        }
+        Err(e) => return Err(ScuttleError::Io(e)),
+    }
+    for part in &candidate.details.parts {
+        let path = paths::normalize(&base.join(&part.rel));
+        // `..`, an absolute path or nothing at all would name something else.
+        if !paths::is_strictly_within(&path, &base) {
+            return Err(ScuttleError::Refused(
+                "Part of this lies outside its own folder. Scuttle will not move it.".into(),
+            ));
+        }
+        let kind = if part.is_dir {
+            TargetKind::Directory
+        } else {
+            TargetKind::File
+        };
+        authorize_path(&path, kind, ctx)?;
+    }
+    Ok(())
 }
 
 /// The assessment the gate acts on: the stored evidence, plus whatever the
@@ -125,6 +219,10 @@ pub fn assess_live(candidate: &CleanupCandidate, ctx: &ActionContext<'_>) -> Ass
         // A cache is judged as the folder it is; the gate for contents
         // checks it does not hold an application.
         None
+    } else if candidate.is_recognised() {
+        // A finished build has the shape of an application, because it is one.
+        // Only a place where applications are really installed counts here.
+        ctx.installs.reserved(&path)
     } else {
         ctx.installs
             .enclosing(&path, root.map(PathBuf::as_path))
@@ -183,18 +281,13 @@ fn permit(candidate: &CleanupCandidate, a: &Assessment, ctx: &ActionContext<'_>)
     Ok(())
 }
 
-fn now_unix() -> i64 {
-    chrono::Utc::now().timestamp()
-}
-
 /// The gate for cleaning the *contents* of a shared folder.
 ///
-/// It is [`authorize`] with exactly one check left out: comparing the folder's
-/// own modification time and child count with the scan. Those change whenever
-/// anything is created or deleted inside it, which for a temp or cache folder
-/// is constantly, so with them in place such a finding could never pass. What
-/// the reviewed set replaces them with is a per-file check, made immediately
-/// before each file moves.
+/// It is [`authorize`] with exactly one check left out: whether anything in the
+/// folder changed since the scan. In a temp or cache folder something always
+/// does, so with it in place such a finding could never pass. What the
+/// reviewed set replaces it with is a per-file check, made immediately before
+/// each file moves.
 ///
 /// Everything structural still applies — protected table, containment, links
 /// below the scanned root, the target being a real directory — and the folder
@@ -223,7 +316,25 @@ pub fn authorize_contents(
             "That is not a folder whose contents Scuttle cleans.".into(),
         ));
     }
+    // Found as a cache because a rule said so. The rule has to say so still:
+    // an old finding must not outlive the understanding it was based on.
+    let rule = ctx.platform.map(|platform| {
+        let mut rules = platform.cache_rules().into_iter();
+        rules.find(|rule| paths::same(&rule.path, &path))
+    });
+    if ctx.protected.kept_by_tool(&path).is_some() || matches!(rule, Some(None)) {
+        return Err(ScuttleError::Stale(
+            "Scuttle handles this folder differently now. Look again before cleaning it.".into(),
+        ));
+    }
     authorize_path(&path, TargetKind::Directory, ctx)?;
+    // Last, so that whoever only wants another look can tell this from the
+    // rest.
+    if let Some(rule) = rule.flatten() {
+        if let Some(process) = rule.owner_process {
+            claims::check_not_started(candidate, process, rule.owner, ctx)?;
+        }
+    }
     Ok(path)
 }
 
@@ -256,6 +367,11 @@ pub fn authorize_path(path: &Path, kind: TargetKind, ctx: &ActionContext<'_>) ->
         .allowed_roots
         .iter()
         .find(|root| paths::is_strictly_within(path, root))
+        .or_else(|| {
+            ctx.build_folders
+                .iter()
+                .find(|folder| paths::is_within(path, folder))
+        })
     else {
         return Err(ScuttleError::Refused(
             "That path is outside the area Scuttle was asked to look at.".into(),
@@ -266,8 +382,11 @@ pub fn authorize_path(path: &Path, kind: TargetKind, ctx: &ActionContext<'_>) ->
     // symlink, junction or reparse point, the thing we validated and the thing
     // we would move may not be the same object. Scuttle declines rather than
     // resolving and hoping. Links above the root (macOS `/var`, Windows
-    // `C:\Users\Public`) are the operating system's business, not ours.
-    if paths::first_link_below(path, root).is_some() {
+    // `C:\Users\Public`) are the operating system's business, not ours, unless
+    // they are how something gets around the rules by going by another name.
+    if paths::first_link_below(path, root).is_some()
+        || paths::elsewhere(path, ctx.protected.home()).is_some()
+    {
         return Err(ScuttleError::Refused(
             "This path passes through a link. Scuttle will not follow links when removing things."
                 .into(),
@@ -287,7 +406,7 @@ pub fn authorize_path(path: &Path, kind: TargetKind, ctx: &ActionContext<'_>) ->
             let expected_dir = kind == TargetKind::Directory;
             if actually_dir != expected_dir {
                 return Err(ScuttleError::Stale(
-                    "This is no longer the kind of thing it was when Scuttle found it. Rummage again."
+                    "This is no longer the kind of thing it was when Scuttle found it. Look again."
                         .into(),
                 ));
             }
@@ -305,6 +424,7 @@ pub fn authorize_path(path: &Path, kind: TargetKind, ctx: &ActionContext<'_>) ->
 
 /// Take a fresh fingerprint of whatever is at `path`.
 pub fn observe(path: &Path) -> Result<StateFingerprint> {
+    let taken_ns = Some(now_ns());
     let meta = std::fs::symlink_metadata(path)?;
     let is_dir = meta.is_dir();
     let modified_unix = meta
@@ -313,26 +433,16 @@ pub fn observe(path: &Path) -> Result<StateFingerprint> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64);
 
-    let (size, child_count) = if is_dir {
-        // Directory size is expensive to recompute; the child count is the
-        // cheap signal that catches "the user started using this again".
-        let count = std::fs::read_dir(path)
-            .map(|rd| rd.filter_map(|e| e.ok()).count() as u64)
-            .unwrap_or(0);
-        (0, Some(count))
-    } else {
-        (meta.len(), None)
-    };
-
     Ok(StateFingerprint {
-        size,
+        // What a folder holds is only known once somebody adds it up.
+        size: if is_dir { 0 } else { meta.len() },
         modified_unix,
         is_dir,
-        child_count,
+        taken_ns,
     })
 }
 
-/// Compare the scan-time snapshot with the live one.
+/// Compare a file as the scan saw it with what is there now.
 fn check_unchanged(at_scan: &StateFingerprint, now: &StateFingerprint, path: &Path) -> Result<()> {
     let name = path
         .file_name()
@@ -341,22 +451,17 @@ fn check_unchanged(at_scan: &StateFingerprint, now: &StateFingerprint, path: &Pa
 
     if at_scan.is_dir != now.is_dir {
         return Err(ScuttleError::Stale(format!(
-            "{name} changed between the rummage and now. Rummage again."
+            "{name} changed between the rummage and now. Look again."
         )));
     }
-    if !at_scan.is_dir && at_scan.size != now.size {
+    if at_scan.size != now.size {
         return Err(ScuttleError::Stale(format!(
-            "{name} has changed size since Scuttle found it. Rummage again."
+            "{name} has changed size since Scuttle found it. Look again."
         )));
     }
     if at_scan.modified_unix != now.modified_unix {
         return Err(ScuttleError::Stale(format!(
-            "{name} has been modified since Scuttle found it. Rummage again."
-        )));
-    }
-    if at_scan.is_dir && at_scan.child_count != now.child_count {
-        return Err(ScuttleError::Stale(format!(
-            "The contents of {name} changed since Scuttle looked. Rummage again."
+            "{name} has been modified since Scuttle found it. Look again."
         )));
     }
     Ok(())
@@ -365,7 +470,8 @@ fn check_unchanged(at_scan: &StateFingerprint, now: &StateFingerprint, path: &Pa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::{ev, EvidenceKind};
+    use crate::detectors::test_support::a_moment;
+    use crate::evidence::ev;
     use crate::model::*;
     use std::fs;
 
@@ -397,12 +503,15 @@ mod tests {
             ActionContext {
                 protected: &self.protected,
                 allowed_roots: &self.roots,
+                build_folders: &[],
                 // Path checks are what these tests are about, so every
                 // caution is accepted; the bidding tests say otherwise.
                 bidding: Bidding::User,
                 acknowledged: &CautionKind::ALL,
                 installs: &crate::platform::installations::NO_INSTALL_AREAS,
-                developer_platform: None,
+                platform: None,
+                cancel: None,
+                glance: None,
             }
         }
         fn file(&self, rel: &str, contents: &str) -> PathBuf {
@@ -438,6 +547,9 @@ mod tests {
                 group: vec![],
                 fingerprint,
                 assessment: Default::default(),
+                details: Default::default(),
+                within: None,
+                kept_inside: Vec::new(),
             }
         }
     }
@@ -473,10 +585,56 @@ mod tests {
         let mut c = h.candidate_for(&dir);
         c.target_kind = TargetKind::Directory;
 
+        a_moment();
         fs::write(dir.join("b.bin"), "y").unwrap();
 
         let err = authorize(&c, &h.ctx()).unwrap_err();
         assert_eq!(err.code(), "stale", "got: {err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_a_corner_nobody_can_read_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = harness();
+        let shut = h.file("Downloads/old/a/shut/b.txt", "x");
+        let shut = shut.parent().unwrap();
+        let allow = |mode| fs::set_permissions(shut, fs::Permissions::from_mode(mode)).unwrap();
+        let c = h.candidate_for(&h.home.join("Downloads/old"));
+        allow(0o000);
+        let unreadable = fs::read_dir(shut).is_err();
+        let result = authorize(&c, &h.ctx());
+        allow(0o755);
+        // Root can read anything, so there is nothing to refuse there.
+        if unreadable {
+            let err = result.unwrap_err();
+            assert_eq!(err.code(), "refused", "{err}");
+            assert!(err.to_string().contains("cannot read everything"), "{err}");
+        }
+        assert!(authorize(&c, &h.ctx()).is_ok(), "opening it is no change");
+    }
+
+    #[test]
+    fn a_folder_waits_when_nobody_can_say_whether_it_changed() {
+        let h = harness();
+        h.file("Downloads/old/a/b.txt", "x");
+        let mut c = h.candidate_for(&h.home.join("Downloads/old"));
+        let stopped = AtomicBool::new(true);
+        let ctx = ActionContext {
+            cancel: Some(&stopped),
+            ..h.ctx()
+        };
+        let err = authorize(&c, &ctx).unwrap_err();
+        assert_eq!(err.code(), "transfer", "stopped halfway: {err}");
+        assert!(authorize(&c, &h.ctx()).is_ok());
+
+        // An earlier version did not note when it looked; and a clock can be
+        // set back.
+        for taken_ns in [None, Some(now_ns() + 3_600_000_000_000)] {
+            c.fingerprint.taken_ns = taken_ns;
+            let err = authorize(&c, &h.ctx()).unwrap_err();
+            assert_eq!(err.code(), "stale", "{taken_ns:?}: {err}");
+        }
     }
 
     #[test]

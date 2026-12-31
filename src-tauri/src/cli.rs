@@ -7,7 +7,8 @@
 
 use std::io::Write;
 
-use crate::model::{human_bytes, RecommendedAction};
+use crate::commands::DryRunReport;
+use crate::model::human_bytes;
 use crate::platform;
 use crate::scanning::{self, ScanContext, SilentObserver};
 
@@ -41,8 +42,7 @@ pub fn handle_arguments() -> Option<Launch> {
         return None;
     }
     if args.iter().any(|a| a == "--dry-run") {
-        let developer_debris = args.iter().any(|a| a == "--developer-debris");
-        dry_run(developer_debris);
+        dry_run(args.iter().any(|a| a == "--developer-debris"));
         return None;
     }
     Some(Launch {
@@ -56,10 +56,10 @@ fn print_help() {
 
 Run with no arguments to open the application.
 
-  --dry-run              Rummage and report what Scuttle would do.
-                         Changes nothing.
-  --developer-debris     Include build output and package caches in the
-                         dry run.
+  --dry-run              Rummage where Settings says and report what Scuttle
+                         would do. Changes nothing.
+  --developer-debris     Look in projects during the dry run even if that is
+                         switched off in Settings.
   --drawer-report        List everything the Drawer has held: where it came
                          from, what Scuttle called it, whether it is still
                          held, and whether the held copy is still on disk.
@@ -117,11 +117,7 @@ fn drawer_report() {
             r.get::<_, bool>(9)?,
         ))
     });
-    let when = |t: i64| {
-        chrono::DateTime::from_timestamp(t, 0)
-            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-            .unwrap_or_else(|| t.to_string())
-    };
+    let when = crate::clock::utc_minutes;
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     let _ = writeln!(out, "Drawer records in {}\n", db.display());
@@ -174,20 +170,20 @@ fn drawer_report() {
     let _ = writeln!(out, "{count} records. Nothing was changed.");
 }
 
-fn dry_run(developer_debris: bool) {
+fn dry_run(look_in_projects: bool) {
     let platform = platform::current();
     // Read preferences without creating storage during a dry run.
     let store = crate::storage::Store::open_read_only(&platform.data_dir().join("scuttle.db")).ok();
-    let settings = store
+    let mut settings = store
         .as_ref()
         .and_then(|s| s.settings().ok())
         .unwrap_or_default();
+    settings.look_in_projects |= look_in_projects;
     let ignores = store
         .as_ref()
         .and_then(|s| s.ignore_set().ok())
         .unwrap_or_default();
-    let options =
-        scanning::roots::resolve(platform.as_ref(), &settings, None, Some(developer_debris));
+    let options = scanning::roots::resolve(platform.as_ref(), &settings);
     if options.all_roots().is_empty() {
         if settings.dependency_caches.enabled {
             // Cache locations have their own explicit boundary. An empty
@@ -197,7 +193,7 @@ fn dry_run(developer_debris: bool) {
                 platform.as_ref(),
                 &settings,
                 &ignores,
-                chrono::Utc::now().timestamp(),
+                crate::clock::now_unix(),
                 &|| false,
             );
             let _ = write_cache_report(&mut std::io::stdout().lock(), &report);
@@ -224,92 +220,76 @@ fn dry_run(developer_debris: bool) {
 
     let detectors = crate::detectors::default_set(&options);
     let outcome = scanning::run("dry-run", &ctx, detectors, &SilentObserver);
-
-    let mut sections: [(&str, Vec<_>); 3] = [
-        ("Would quarantine", Vec::new()),
-        ("Would put in front of you", Vec::new()),
-        ("Would only point at", Vec::new()),
-    ];
-    for candidate in &outcome.candidates {
-        let index = match candidate.recommended_action {
-            RecommendedAction::Quarantine => 0,
-            RecommendedAction::Review => 1,
-            RecommendedAction::InspectOnly => 2,
-        };
-        sections[index].1.push(candidate);
-    }
-
-    for (title, mut candidates) in sections {
-        println!("{title}: {}", candidates.len());
-        candidates.sort_by_key(|c| std::cmp::Reverse(c.size));
-        for candidate in candidates.iter().take(12) {
-            println!(
-                "\n  {}  ({})  [{}]",
-                candidate.display_name,
-                candidate.size_human(),
-                candidate.category.slug()
-            );
-            println!("    {}", candidate.path.display());
-            println!(
-                "    confidence {} · risk {} · found by {}",
-                candidate.confidence.label(),
-                candidate.risk.label(),
-                candidate.detector
-            );
-            for reason in &candidate.evidence {
-                println!(
-                    "      {} {}",
-                    if reason.negative { "✗" } else { "✓" },
-                    reason.summary
-                );
-            }
-        }
-        if candidates.len() > 12 {
-            println!("\n  … and {} more", candidates.len() - 12);
-        }
-        println!();
-    }
-
+    let mut report = crate::commands::dry_run::build(&options, &outcome, &ctx);
     if settings.dependency_caches.enabled {
-        let report = crate::dependency_cache::inspect_configured(
+        report.dependency_caches = Some(crate::dependency_cache::inspect_configured(
             platform.as_ref(),
             &settings,
             &ctx.ignores,
             ctx.now_unix,
             &|| false,
-        );
-        let _ = write_cache_report(&mut std::io::stdout().lock(), &report);
+        ));
     }
-
+    let _ = write_report(&mut std::io::stdout().lock(), &report);
     let summary = &outcome.summary;
     println!(
-        "{} files looked at in {} ms. {} findings. Nothing modified.",
-        summary.files_seen,
-        summary.duration_ms,
-        outcome.candidates.len()
+        "  walk {} ms · probe {} ms · finish {} ms · {} installed applications known",
+        summary.walk_ms,
+        summary.probe_ms,
+        summary.finish_ms,
+        ctx.apps.len()
     );
-    println!(
-        "  walk {} ms · probe {} ms · finish {} ms",
-        summary.walk_ms, summary.probe_ms, summary.finish_ms
-    );
-    let hiccups = &outcome.summary.hiccups;
-    if hiccups.total() > 0 {
-        println!(
-            "{} places could not be read ({} permission denied, {} vanished mid-walk, {} unreadable).",
-            hiccups.total(),
-            hiccups.permission_denied,
-            hiccups.vanished,
-            hiccups.unreadable
-        );
+}
+
+/// The largest few under each heading, with every reason.
+fn write_report(out: &mut impl Write, report: &DryRunReport) -> std::io::Result<()> {
+    const SHOWN: usize = 12;
+    let sections = [
+        ("Recommended", &report.recommended),
+        ("For you to review", &report.review),
+        ("Protected, only pointed out", &report.protected),
+    ];
+    let mut findings = 0;
+    for (title, rows) in sections {
+        findings += rows.len();
+        writeln!(out, "{title}: {}", rows.len())?;
+        for row in rows.iter().take(SHOWN) {
+            let (name, size, kind) = (&row.display_name, &row.size_human, row.category.slug());
+            writeln!(out, "\n  {name}  ({size})  [{kind}]")?;
+            writeln!(out, "    {}", row.path)?;
+            writeln!(
+                out,
+                "    confidence {} · risk {} · found by {}",
+                row.confidence.label(),
+                row.risk.label(),
+                row.detector
+            )?;
+            for reason in &row.evidence {
+                writeln!(out, "      ✓ {reason}")?;
+            }
+            for reason in &row.negative_evidence {
+                writeln!(out, "      ✗ {reason}")?;
+            }
+            if let Some(cost) = &row.cost {
+                writeln!(out, "      → {cost}")?;
+            }
+        }
+        if rows.len() > SHOWN {
+            writeln!(out, "\n  … and {} more", rows.len() - SHOWN)?;
+        }
+        writeln!(out)?;
     }
-    if ctx.processes.is_empty() {
-        println!("Could not read the process list, so nothing claims to be unused.");
+    if let Some(caches) = &report.dependency_caches {
+        write_cache_report(out, caches)?;
     }
-    if ctx.apps.is_empty() {
-        println!("No installed applications discovered — ghost detection is untrustworthy here.");
-    } else {
-        println!("{} installed applications known.", ctx.apps.len());
+    for note in &report.notes {
+        writeln!(out, "{note}")?;
     }
+    writeln!(
+        out,
+        "{} files looked at in {} ms. {findings} findings. Nothing modified.",
+        report.files_seen, report.duration_ms
+    )
 }
 
 /// CLI output is bounded just like the desktop page. Full paths are printed

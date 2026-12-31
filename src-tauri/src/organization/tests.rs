@@ -14,7 +14,9 @@ impl Fixture {
         let dir = tempfile::tempdir_in("/private/tmp").unwrap();
         #[cfg(not(target_os = "macos"))]
         let dir = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(dir.path()).unwrap().join("person");
+        let home = crate::safety::paths::resolved(dir.path())
+            .unwrap()
+            .join("person");
         for folder in ["Desktop", "Downloads", "Documents", "Pictures"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }
@@ -123,9 +125,9 @@ fn default_month_and_collision_paths_are_exact_and_never_overwrite() {
     let f = Fixture::new();
     let a = f.file("Desktop/Screenshot.png", b"first");
     f.file("Downloads/Screenshot.png", b"second");
-    let timestamp = filetime::FileTime::from_unix_time(1_780_315_200, 0);
-    filetime::set_file_mtime(&a, timestamp).unwrap();
-    filetime::set_file_mtime(f.home.join("Downloads/Screenshot.png"), timestamp).unwrap();
+    for path in [&a, &f.home.join("Downloads/Screenshot.png")] {
+        crate::detectors::test_support::set_mtime(path, 1_780_315_200);
+    }
     let p = f.plan(Kind::Screenshots);
     assert_eq!(p.items.len(), 2);
     assert_ne!(p.items[0].destination, p.items[1].destination);
@@ -246,9 +248,10 @@ fn undo_leaves_edited_files_even_when_size_and_mtime_are_restored() {
     let p = f.plan(Kind::Screenshots);
     let batch = f.move_plan(&p);
     let target = &batch.items[0].file.destination;
-    let old = filetime::FileTime::from_last_modification_time(&std::fs::metadata(target).unwrap());
+    let old = std::fs::metadata(target).unwrap().modified().unwrap();
     std::fs::write(target, b"edited").unwrap();
-    filetime::set_file_mtime(target, old).unwrap();
+    let file = std::fs::File::options().write(true).open(target).unwrap();
+    file.set_modified(old).unwrap();
     let mut undo = prepare_undo(&f.state, &batch.id).unwrap();
     run(&f.state, &mut undo, &AtomicBool::new(false)).unwrap();
     assert_eq!(undo.items[0].status, FileStatus::Moved);
@@ -403,18 +406,16 @@ fn previews_are_bounded_and_invalid_images_have_no_preview() {
     assert!(thumbnail(&f.state, "invented").unwrap().is_none());
 }
 #[test]
-fn explicit_scan_roots_limit_loose_file_discovery() {
+fn chosen_scan_roots_limit_loose_file_discovery() {
     let f = Fixture::new();
-    let settings = crate::storage::Settings::default();
-    let options = crate::scanning::roots::resolve(
-        f.state.platform().as_ref(),
-        &settings,
-        Some(vec![f.home.join("Downloads")]),
-        None,
-    );
+    let mut settings = crate::storage::Settings {
+        scan_roots: vec![f.home.join("Downloads")],
+        ..Default::default()
+    };
+    let options = crate::scanning::roots::resolve(f.state.platform().as_ref(), &settings);
     assert_eq!(options.organization_roots, vec![f.home.join("Downloads")]);
-    let default =
-        crate::scanning::roots::resolve(f.state.platform().as_ref(), &settings, None, None);
+    settings.scan_roots.clear();
+    let default = crate::scanning::roots::resolve(f.state.platform().as_ref(), &settings);
     assert_eq!(default.organization_roots.len(), 3);
 }
 #[test]
@@ -430,6 +431,15 @@ fn discovery_is_cancellable_and_reports_partial_results() {
     let i = discover(&f.state, &ctx, &f.state.platform().organization_roots()).unwrap();
     assert!(i.partial);
     assert!(i.items.is_empty());
+}
+
+#[test]
+fn a_folder_nobody_has_was_not_skipped() {
+    let f = Fixture::new();
+    std::fs::remove_dir(f.home.join("Documents")).unwrap();
+    assert_eq!(f.scan().skipped_locations, 0);
+    std::fs::write(f.home.join("Documents"), "in the way").unwrap();
+    assert_eq!(f.scan().skipped_locations, 1);
 }
 
 #[test]
@@ -523,9 +533,10 @@ fn a_user_scan_persists_inventory_but_a_background_glance_does_not_replace_it() 
     f.file("Desktop/Screenshot.png", b"capture");
     let options = crate::scanning::roots::resolve(
         f.state.platform().as_ref(),
-        &f.state.store().settings().unwrap(),
-        Some(vec![f.home.join("Desktop")]),
-        None,
+        &crate::storage::Settings {
+            scan_roots: vec![f.home.join("Desktop")],
+            ..Default::default()
+        },
     );
     let scan_id = f.state.start_scan(&options).unwrap();
     f.state

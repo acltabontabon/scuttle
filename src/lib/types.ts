@@ -14,6 +14,11 @@ export type Category =
   | 'copies'
   | 'caches'
   | 'developer_debris'
+  | 'dev_caches'
+  | 'agent_leftovers'
+  | 'game_dev'
+  | 'games'
+  | 'temporary'
   | 'oddments'
 
 export type Confidence = 'low' | 'medium' | 'high'
@@ -23,29 +28,54 @@ export type Risk = 'low' | 'moderate' | 'high' | 'protected'
 
 export type RecommendedAction = 'quarantine' | 'review' | 'inspect_only'
 
-export type TargetKind = 'file' | 'directory'
+/** `set`: certain pieces inside a folder that itself stays. */
+export type TargetKind = 'file' | 'directory' | 'set'
 
-export interface DeveloperTreeState {
-  digest: string
-  bytes: number
-  newest_unix: number | null
-  complete: boolean
-  user_content: boolean
+export type OriginKind = 'project' | 'worktree' | 'application' | 'game' | 'tool' | 'folder'
+
+/** The project, game, application or tool something belongs to. */
+export interface Origin {
+  kind: OriginKind
+  name: string
+  path: string | null
+  /** "Rust and Bevy project", "Worktree of silakbo, on fix-audio". */
+  detail: string | null
+  /** Still being worked on? Null where that means nothing. */
+  active: boolean | null
+  last_active_unix: number | null
 }
 
-export interface DeveloperArtifact {
-  version: number
-  project: string
-  boundary: string
-  artifact_kind: 'cargo' | 'next' | 'dotnet' | 'dependency' | 'ambiguous'
-  manifest: string
-  marker_digest: string | null
-  source: DeveloperTreeState
-  output: DeveloperTreeState
-  repository: 'not_repository' | 'ignored' | 'not_ignored' | 'tracked' | 'unknown'
-  processes_clear: boolean
-  stale_days: number
-  preliminary: boolean
+/** Three sizes that are easy to confuse. */
+export interface Disk {
+  /** What the files say they hold. */
+  logical: number
+  /** What they take up on the disk. */
+  allocated: number
+  /** What would come back: hard links elsewhere keep their share. */
+  reclaimable: number
+  /** Some of it could not be read, so each figure is a floor. */
+  partial: boolean
+}
+
+/** What clearing it means for whoever uses it next. */
+export type Cleanup = 'obsolete' | 'cache' | 'rebuild' | 'download'
+
+export interface Part {
+  rel: string
+  is_dir: boolean
+  size: number
+}
+
+export interface Details {
+  /** Its name within what it belongs to: "Debug build". */
+  label: string | null
+  origin: Origin | null
+  disk: Disk | null
+  cleanup: Cleanup | null
+  /** What happens next time, in one sentence. */
+  cost: string | null
+  /** Left out of lists; asked for when one finding is opened. */
+  parts: Part[]
 }
 
 /** The structured observation behind a piece of evidence. */
@@ -75,7 +105,7 @@ export interface StateFingerprint {
   size: number
   modified_unix: number | null
   is_dir: boolean
-  child_count: number | null
+  taken_ns: number | null
 }
 
 /** What moving something could disrupt. Separate from how sure Scuttle is. */
@@ -94,6 +124,7 @@ export type CautionKind =
   | 'may_be_your_work'
   | 'in_use'
   | 'application_data'
+  | 'holds_kept'
   | 'breaks_application'
   | 'uncertain'
 
@@ -137,18 +168,53 @@ export interface Candidate {
   group: GroupMember[]
   fingerprint: StateFingerprint
   assessment: Assessment
+  details: Details
+  /** Another finding that already includes all of this one. */
+  within: string | null
+  /** Things a person chose to keep that would move along with it. */
+  kept_inside: string[]
 }
 
-export interface Pile {
-  bytes_is_lower_bound?: boolean
+export interface Tally {
+  count: number
+  bytes: number
+  /** Some of it could not be measured: say "at least". */
+  at_least: boolean
+}
+
+/**
+ * What a set of findings comes to, none of it counted twice. `recommended`
+ * and `review` together are what could be freed; `noticed` can be chosen too,
+ * but nothing says it is unnecessary, so it is never part of that promise.
+ */
+export interface Totals {
+  recommended: Tally
+  review: Tally
+  noticed: Tally
+  protected: Tally
+}
+
+export interface CategorySummary {
   category: Category
   title: string
-  bytes: number
+  totals: Totals
+}
+
+/** Everything found about one project, game, application or tool. */
+export interface Group {
+  id: string
+  title: string
+  origin: Origin | null
+  /** The drive it is on, unless that is the one the home folder is on. */
+  drive: string | null
+  /** What most of it is. */
+  category: Category
+  last_active_unix: number | null
+  /** What clearing it means for whoever uses it next. */
+  note: string | null
+  totals: Totals
+  /** How many there are. `items` has the largest of them. */
   count: number
-  actionable: number
-  /** How many Scuttle will sweep unprompted, and what that is worth. */
-  confident_count: number
-  confident_bytes: number
   items: Candidate[]
 }
 
@@ -162,11 +228,13 @@ export interface HiccupSummary {
 export interface Findings {
   scan_id: string | null
   finished_unix: number | null
-  piles: Pile[]
-  total_bytes: number
-  reclaimable_bytes: number
+  totals: Totals
+  categories: CategorySummary[]
+  groups: Group[]
   files_seen: number
   hiccups: HiccupSummary
+  /** What could not be looked at. Empty when Scuttle saw everything. */
+  incomplete: string[]
   has_rummaged: boolean
   kind: ScanKind
   /** Whether the scan that produced these was stopped before it finished. */
@@ -196,6 +264,7 @@ export interface ScanSummary {
   duration_ms: number
   cancelled: boolean
   hiccups: HiccupSummary
+  incomplete?: string[]
 }
 
 export interface RootDescription {
@@ -208,7 +277,15 @@ export interface RummageStarted {
   roots: RootDescription[]
 }
 
-export type QuarantineStatus = 'held' | 'restored' | 'removed' | 'moving' | 'restoring' | 'abandoned'
+/** `removing`: being removed for good, or only partly removed. */
+export type QuarantineStatus =
+  | 'held'
+  | 'restored'
+  | 'removed'
+  | 'moving'
+  | 'restoring'
+  | 'removing'
+  | 'abandoned'
 
 export interface QuarantineRecord {
   id: string
@@ -224,9 +301,12 @@ export interface QuarantineRecord {
   expires_unix: number
   status: QuarantineStatus
   resolved_unix: number | null
-  /** `contents`: the reviewed files of a shared folder, not the folder. */
-  mode?: 'whole' | 'contents'
-  /** Files held. One for a whole item. */
+  /**
+   * `contents`: the reviewed files of a shared folder, not the folder.
+   * `parts`: certain pieces of a folder that stayed where it is.
+   */
+  mode?: 'whole' | 'contents' | 'parts'
+  /** Files or pieces held. One for a whole item. */
   item_count?: number
   /** An interrupted move left something Scuttle would not settle on its own. */
   attention?: boolean
@@ -236,45 +316,41 @@ export interface QuarantineRecord {
    * anything moved past a caution.
    */
   keep?: boolean
+  details?: Details
+}
+
+export interface HeldItem extends QuarantineRecord {
+  /** The drive it is on is here. Without it, nothing can be done with it. */
+  connected: boolean
 }
 
 export interface QuarantineView {
-  items: QuarantineRecord[]
+  items: HeldItem[]
+  /** Moved, not freed: it all still takes up this much. */
   held_bytes: number
+  /** Space given back by removing things for good, since the beginning. */
+  released_bytes: number
   retention_days: number
 }
 
 export type KeepChoice = 'newest' | 'oldest'
 
-export interface GroupRefusal {
-  display_name: string
-  reason: string
-  code: ScuttleError['code']
-}
-
-export interface GroupOutcome {
-  held: QuarantineRecord[]
-  kept: string
-  /** Members Scuttle would not move. Partial success is the normal case. */
-  refused: GroupRefusal[]
-}
-
-export interface BulkOutcome {
-  held: QuarantineRecord[]
-  bytes: number
-  /** Findings Scuttle would not move. Partial success is normal. */
-  refused: GroupRefusal[]
-}
-
 /**
- * What emptying the drawer managed to do. `bytes` counts only items that were
- * really removed, because this is the one number in Scuttle that claims space
- * actually came back.
+ * What removing things for good managed to do. `bytes` counts only what was
+ * really given back, because this is the one number in Scuttle that claims
+ * space actually came back.
  */
 export interface PurgeOutcome {
   removed: number
   bytes: number
   failed: { display_name: string; reason: string }[]
+}
+
+/** How far removing things for good has come. */
+export interface RemovalProgress {
+  done: number
+  total: number
+  bytes: number
 }
 
 export interface RestoreOutcome {
@@ -286,6 +362,20 @@ export interface RestoreOutcome {
   /** Files that could not be put back and are still in the drawer. */
   remaining: number
   failed: IssueGroup[]
+}
+
+/** What became of one thing that was to go back. */
+export interface PutBack {
+  id: string
+  /** Null when none of it could go back; `refusal` says why. */
+  outcome: RestoreOutcome | null
+  refusal: Refusal | null
+}
+
+/** Why the core would not do something, in a sentence that can be shown. */
+export interface Refusal {
+  code: string
+  message: string
 }
 
 // ---- moving into the drawer ------------------------------------------------
@@ -347,8 +437,8 @@ export interface FindingResult {
   finding_id: string
   display_name: string
   category: Category | null
-  /** What the counts are counts of: a folder's files, or one whole thing. */
-  unit: 'files' | 'item'
+  /** What the counts are counts of: files, pieces of a folder, or one thing. */
+  unit: 'files' | 'pieces' | 'item'
   status: FindingStatus
   moved: number
   skipped: number
@@ -358,7 +448,7 @@ export interface FindingResult {
   needs_refresh: boolean
   retryable: boolean
   issues: IssueGroup[]
-  refusal: { code: string; message: string } | null
+  refusal: Refusal | null
 }
 
 export interface MoveReport {
@@ -408,19 +498,23 @@ export type MoveRequest =
   | { kind: 'member'; id: string; member_index: number; acknowledged?: CautionKind[] }
 
 export type PlannedStatus = 'ready' | 'refused' | 'included'
-export type PlannedShape = 'file' | 'folder' | 'files_inside'
+export type PlannedShape = 'file' | 'folder' | 'files_inside' | 'pieces'
 
 /** One finding, as a reviewed move would treat it. */
 export interface PlannedItem {
   finding_id: string
   display_name: string
-  /** The exact path that moves. Never a parent or a neighbour. */
+  /** The exact path that moves, or the folder the pieces are in. */
   path: string
   shape: PlannedShape
   size: number
   size_is_lower_bound?: boolean
-  /** Files and folders a folder takes with it; null for a file. */
+  /** What a folder takes with it, or how many pieces go; null for a file. */
   contains: number | null
+  /** A few of the pieces. */
+  pieces: string[]
+  /** What losing it costs, in a sentence. */
+  cost: string | null
   confidence: Confidence
   reasons: { summary: string; negative: boolean }[]
   remark: string | null
@@ -429,6 +523,8 @@ export interface PlannedItem {
   cautions: Caution[]
   status: PlannedStatus
   note: string | null
+  /** Refused for how things are right now; another look may be all it takes. */
+  look_again: boolean
   kept_until_removed: boolean
 }
 
@@ -443,8 +539,10 @@ export interface MovePlan {
   items: PlannedItem[]
   cautions: CautionGroup[]
   ready: number
+  /** None of it counted twice. */
   ready_bytes: number
-  drawer: string
+  /** Where things go: every drive has a Drawer of its own. */
+  drawers: string[]
   retention_days: number
 }
 
@@ -475,7 +573,7 @@ export interface SpaceOverview {
 
 /** Something Scuttle has been told to leave alone. Never a file operation. */
 export interface IgnoredEntry {
-  kind: 'path' | 'app' | 'category'
+  kind: 'path' | 'app' | 'category' | 'kept'
   /** The stored value, used to find the row again. */
   value: string
   /** What to show a person. */
@@ -483,8 +581,12 @@ export interface IgnoredEntry {
 }
 
 export interface Settings {
+  /** Which of the usual places to look in. Empty means all of them. */
   scan_roots: string[]
-  include_developer_debris: boolean
+  /** More folders to look in, on top of those. */
+  added_roots: string[]
+  /** Look for builds, caches and leftovers in projects. */
+  look_in_projects: boolean
   developer_roots: string[]
   developer_stale_days: 14 | 30 | 60
   dependency_caches: DependencyCachePreferences
@@ -571,7 +673,7 @@ export interface UpdateSnapshot {
 /**
  * Which kind of scan produced a set of findings.
  *
- * A background check reads no file contents, so it cannot find duplicates or
+ * A background check opens none of a person's files, so it cannot find duplicates or
  * near-identical screenshots. The findings screen says so, because otherwise
  * their absence reads as "you have none".
  */
@@ -621,11 +723,10 @@ export interface DryRunRow {
   category: Category
   path: string
   display_name: string
-  size: number
   size_human: string
   confidence: Confidence
   risk: Risk
-  action: RecommendedAction
+  cost: string | null
   evidence: string[]
   negative_evidence: string[]
 }
@@ -633,12 +734,11 @@ export interface DryRunRow {
 export interface DryRunReport {
   dependency_caches: DependencyCacheReport | null
   roots: string[]
-  developer_debris: boolean
   files_seen: number
   duration_ms: number
-  would_quarantine: DryRunRow[]
-  would_review: DryRunRow[]
-  would_surface: DryRunRow[]
+  recommended: DryRunRow[]
+  review: DryRunRow[]
+  protected: DryRunRow[]
   detectors_run: string[]
   notes: string[]
 }
@@ -653,6 +753,7 @@ export interface ScuttleError {
     | 'stale'
     | 'refused'
     | 'needs_acknowledgement'
+    | 'in_use'
     | 'scan_busy'
     | 'busy'
     | 'transfer'

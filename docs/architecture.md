@@ -13,15 +13,19 @@
 │  Rust core                                           │
 │                                                      │
 │  commands/   the IPC surface and app state           │
-│  scanning/   traversal, orchestration, the safety net│
+│  scanning/   traversal, measuring, the safety net    │
 │  detectors/  one question each, evidence only        │
-│  dependency_cache/ inventory, references and policy  │
+│  workshop/   projects, builds, tool caches, games    │
 │  evidence/   observations → confidence, risk, action │
 │  safety/     path arithmetic, protected paths, gate  │
-│  organization/ inventory, reviewed moves, undo        │
-│  quarantine/ move, restore, remove                   │
+│  results.rs  findings → groups, levels and totals    │
+│  accounting.rs every byte counted once               │
+│  kept.rs     what somebody decided to keep           │
+│  quarantine/ the Drawers: move, restore, remove      │
+│  dependency_cache/ inventory, references and policy  │
+│  organization/ inventory, reviewed moves, undo       │
 │  storage/    SQLite behind a repository boundary     │
-│  platform/   OS discovery and the fixture platform  │
+│  platform/   OS discovery and the fixture platform   │
 │  space/      the storage explanation                 │
 └──────────────────────────────────────────────────────┘
 ```
@@ -36,12 +40,13 @@ regardless.
 **Rust owns everything trust-sensitive.** Traversal, detection, evidence,
 confidence, risk, path safety, quarantine, restore, deletion, hashing,
 installed-app discovery. The webview cannot perform a filesystem operation, and
-there is no command that accepts a path and acts on it.
+there is no command that accepts a path and acts on it. Not even a scan does: it
+looks where Settings says.
 
 **React owns presentation only.** No cleanup logic lives in TypeScript. The
-frontend does not decide what a file is, how confident to be, or whether
-something may be removed — it renders decisions the core already made and
-sends requests back by id.
+frontend does not decide what a file is, how confident to be, whether something
+may be removed, or what a selection adds up to — it renders decisions the core
+already made and sends requests back by id.
 
 ## Three properties everything else follows from
 
@@ -57,38 +62,49 @@ a buggy detector cannot promote itself.
 
 `GuardedSink` sits between every detector and the outside world. Before a
 finding exists it is checked against the protected-path table, the
-too-shallow rule, the user's ignore list, and the sensitive-area rules. There
+too-shallow rule, what the user chose to keep or ignore, and the sensitive-area
+rules. There
 is a test that takes a detector deliberately trying to surface an SSH private
 key and proves the net drops it.
 
 ### 3. A finding is a request, not an authorisation
 
 Between a scan and an action the world moves. `safety::authorize` re-derives
-every decision against the live filesystem: the path is re-normalised,
-re-checked against the protected table, re-checked for containment within the
-scanned roots, re-checked for symlinks below those roots, and compared against
-the state fingerprint captured at scan time. Any material change is a refusal,
-not a warning.
+every decision against the live filesystem, for each thing right before it
+moves: the path is re-normalised, re-checked against the protected table,
+re-checked for containment within the scanned roots, re-checked for symlinks
+below those roots, and compared against the state captured at scan time, for a
+folder with everything in it. What a recogniser found is recognised again from
+nothing; what a detector said about installed applications is asked again. Any
+material change is a refusal, not a warning.
 
 ## Scanning
 
 ```
 prepare   read installed apps, game libraries and running processes once
    │
-walk      one streaming pass per root; every entry offered to every
-   │      stream detector — detectors never walk the tree themselves
+walk      one streaming pass over the folders for loose files; every entry
+   │      offered to every stream detector, none of which walks the tree itself
    │
-probe     detectors that need targeted lookups (known caches, game
-   │      libraries) do them here
+probe     targeted lookups: known caches, launchers, tool folders, and the
+   │      workshop (below), which looks for projects
    │
 finish    deferred expensive work: hashing, perceptual grouping
    │
 guard     every candidate re-checked before it is allowed to exist
+   │
+arrange   grouped by what things belong to; every byte counted once
 ```
 
-The single shared traversal is the main performance decision. Seven detectors
-each walking the disk would be seven times the I/O for the same answers.
+The single shared traversal is the main performance decision. Nine detectors
+each walking the disk would be nine times the I/O for the same answers.
 Detectors that genuinely need to look somewhere specific use `probe` instead.
+Roots that lie inside one another are looked at once.
+
+Which folders those are is decided in one place, `scanning/roots.rs`, for
+rummages, background checks and dry runs alike. It settles links people left when
+they moved a folder, applies the rules for a scanned folder, and turns whatever
+cannot be looked at into a sentence for the results instead of an error.
 
 The walker never follows links, which makes traversal loops structurally
 impossible and means a link cannot carry the scan outside the roots the user
@@ -96,10 +112,62 @@ chose. macOS bundles and a small set of leaf directories (`node_modules`,
 `.git`) are reported as single objects rather than opened — except when the
 walker is pointed directly at one, so their size can still be measured.
 
+### The workshop
+
+Everything that understands a developer tool or a game launcher is one engine:
+
+```
+discover    names only, in parallel: where are projects, repositories, worktrees
+   │
+recognise   one module per ecosystem turns a folder into units: "this is what
+   │        Cargo built in debug, here is how I know, here is what it costs"
+   │
+check       the same questions for every unit: how big, how old, tracked,
+            ignored, in use, protected inside, somebody's work inside
+```
+
+A recogniser (`cargo.rs`, `web.rs`, `jvm.rs`, `engines.rs`, …) only says what
+something is. Whether that is worth recommending is decided in one place for all
+of them, so a new ecosystem cannot be laxer than the others. Units of one place
+are either nested or apart, never overlapping, which is what lets the interface
+offer both "the debug build" and "the part of it another compiler made".
+
+The gate runs the same recogniser and the same check again before anything
+moves. There is no second, simpler version of the rules to drift apart from the
+first.
+
+### Measuring
+
+A folder is measured once per scan, by up to eight threads that share the work
+folder by folder, and every question about it is answered from that one pass:
+size on disk, newest change, protected names, files that look like work, and a
+digest of names, sizes and times that the gate compares later. Nothing is
+hashed for this.
+
+`scanning/measure.rs` keeps three numbers apart: what files say their size is,
+what they take up, and what removing them would give back. Hard links and, on
+macOS, copy-on-write clones are counted once, and only where the folder holds
+all of them. See [What a size means](detection.md#what-a-size-means).
+
+There is deliberately **no memory of earlier measurements**. The tempting
+shortcut is to skip a folder whose own timestamp has not changed, but rewriting
+a file in place does not change it. A build tool that is busy doing exactly that
+would look idle, and idle is what makes a build recommended. Measuring again
+costs seconds. What Scuttle does remember between scans is what it found, what
+it already told you about, and what you decided.
+
+### When a look is not complete
+
 Permission errors, files that vanish mid-walk and unreadable directories are
 **hiccups**: counted, reported as totals, and stepped over. None of them abort
 a scan. They're also counted rather than logged, because a log of every
 unreadable path is a map of someone's home directory.
+
+What a person should know about is said in words (`ScanSummary::incomplete`): a
+drive that is away, a launcher whose records make no sense, a folder too large
+to finish. The findings screen shows it above everything else, and a dry run
+prints it. A finding that could not be measured completely says "at least" and is
+never recommended.
 
 ## Dependency cache inspection
 
@@ -107,8 +175,8 @@ Dependency cache preview is separate from the ordinary detector pipeline. It
 has its own bounded metadata/manifest reader and deterministic policy engine;
 its rows are inspection data, never cleanup candidates. Managed stores are
 pruned from ordinary scans and protected at the move gate even when preview is
-off. Existing drawer restores keep their original credential/link protection
-rules, without the new restrictions on evicting managed stores.
+off. Existing Drawer restores keep their original credential/link protection
+rules, without the restrictions on evicting managed stores.
 
 Desktop and terminal dry runs share the configured inspection entry point.
 The desktop preview registers its operation gate, immutable preferences and
@@ -130,8 +198,11 @@ events (`scuttle://phase`, `progress`, `found`, `done`), each tagged with the
 scan id so a superseded scan's events are discarded. React never calls into
 Rust per file.
 
-Operations are `start_move(request)`, `restore(id)`, `keep(id)`,
-`ignore(id, scope)` — ids throughout.
+Operations are `start_move(request)`, `restore(id)`, `keep(ids)`,
+`ignore(id, scope)` — ids throughout. There is one way to move something: a
+single finding, a selection, a set of copies and "everything recommended" are
+variants of the same request, reviewed by the same preview and run by the same
+worker.
 
 `start_move` does almost nothing itself: it claims the operation gate, records a
 job, starts a worker thread and returns. Progress arrives on `scuttle://move`.
@@ -144,15 +215,22 @@ disk for long is a worker or a blocking-pool task, never a plain command.
 
 ## Storage
 
-SQLite via `rusqlite`, behind the `Store` repository. Every SQL statement in
-Scuttle is in `storage/mod.rs`.
+SQLite via `rusqlite`, behind the `Store` repository. Every SQL statement for
+cleanup is in `storage/`.
 
-Scuttle stores scans, findings, evidence, ignores, quarantine records, cleanup
-history and settings. It does **not** build an index of the filesystem. Old
-scans are pruned on launch; this is not an archive.
+Scuttle stores scans, findings, evidence, what was kept or ignored, Drawer
+records, where the Drawers are, cleanup history and settings. It does **not**
+build an index of the filesystem. Old scans are pruned on launch; this is not an
+archive.
 
 Migrations exist from the first release, applied by `PRAGMA user_version`
-inside a transaction. Shipped migrations are never edited.
+inside a transaction. Shipped migrations are never edited. Migration 7 adds what
+a finding belongs to and which pieces it stands for, Keep decisions on single
+findings, and the list of Drawers. Older findings, settings and Drawer records
+are read as they are.
+
+A database that turns out to be damaged is set aside, never deleted, and a new
+one is begun; see [safety.md](safety.md#the-drawer-first).
 
 Two details worth knowing:
 
@@ -164,32 +242,51 @@ Two details worth knowing:
   `InspectOnly`. Corruption or a downgrade must never read as "safe to
   delete".
 
-## Quarantine
+## The Drawer
 
-Findings move into a holding area, one directory per item, with a JSON manifest
-beside them so the drawer is legible even without the database. The move is a
-no-replace rename; across volumes a file (never a whole folder) is copied,
-verified and then removed. A shared cache folder is not moved at all: its
-reviewed files are, one at a time, and the record is a `contents` record listing
-exactly what it holds. See [safety.md](safety.md#how-files-actually-move).
+Findings move into a holding area **on the drive they are on**, one directory per
+item, with a JSON manifest beside them so a Drawer is legible even without the
+database. Moving is a rename that cannot replace anything, so the move itself
+takes no time and no extra space, whatever the size.
+
+A record has one of three modes:
+
+| Mode | What moves | Used for |
+| --- | --- | --- |
+| `whole` | The file or folder itself | Most things |
+| `parts` | Named pieces of a folder that stays | What an old compiler left in `target` |
+| `contents` | Reviewed files of a folder that stays | Temporary and cache folders other programs share |
 
 A record is written as *moving* before anything moves and settled afterwards,
-with a per-file checkpoint in between, so an interrupted move can be understood
-on the next start instead of guessed at.
+with a checkpoint per piece in between, so an interrupted move can be understood
+on the next start instead of guessed at. Removing for good works the same way in
+the other direction: what is half gone says so and never looks whole again. See
+[safety.md](safety.md#how-files-actually-move).
 
 Restore never overwrites: if something now occupies the original path, the item
 is placed beside it under a new name and the caller is told where it went.
 
-The drawer lives inside a directory Scuttle scans, so it's added to the
-protected table at runtime — otherwise Scuttle would find its own quarantined
-items and offer to quarantine them again. There's a test for that.
+What moves changes what is true about its surroundings, so the findings are
+brought up to date after every move and every restore (`commands/upkeep.rs`):
+
+- A finding whose files went is **set aside** with the record that holds them,
+  not deleted, and so is anything that lay inside it. Once all of a record is
+  back under its own name, its findings are listed again.
+- What overlaps with something that moved, or was recognised from the same
+  evidence, is looked at again by the recogniser that found it. A debug build
+  that lost its old caches is listed with the size it has now.
+- What was kept or ignored in the meantime does not come back.
+
+A Drawer lives inside a directory Scuttle scans, so all of them are in the
+protected table — otherwise Scuttle would find its own held items and offer to
+move them again. There's a test for that.
 
 ## Platform layer
 
 `PlatformService` is the whole interface: installed applications, application
 data roots, screenshot locations, cache rules, game libraries, running
-processes, reveal, quarantine root, installer extensions. Detectors ask it
-questions; they never ask which OS they're on.
+processes, other drives, reveal, quarantine root, installer extensions.
+Detectors ask it questions; they never ask which OS they're on.
 
 There are two related but distinct questions the platform answers about a
 directory, and conflating them causes bad findings:
@@ -208,56 +305,52 @@ must not depend on what happens to be installed on the machine running them.
 ## Performance
 
 Scanning is I/O-bound and the interface has to stay responsive while it
-happens. Two things make that work: the scan runs on a worker thread and
+happens. Two things make that work: the scan runs on worker threads and
 streams results as events, and it is cancellable at every checkpoint.
 
-The rest came from measuring rather than guessing. Every scan reports
-`walk_ms`, `probe_ms` and `finish_ms`, and the dry run prints them — because
-the first two things that *looked* slow were not the slow ones.
+`cargo run --release --example scan_bench` measures it on a synthetic home:
+projects, tool caches, games and what coding agents leave, with 19 build folders
+filled up to the number of files asked for. On an Apple silicon Mac with 10 cores
+and 16 GB, with the files in the system's cache:
 
-On a real machine, 351,773 files across Downloads, Desktop, Application
-Support, Caches, Logs and Developer:
-
-| | Before | After |
+| | 330 thousand files | 2.2 million files |
 | --- | --- | --- |
-| Walk | 36.3 s | 4.8 s |
-| Probe | 0.04 s | 0.01 s |
-| Finish (hashing, image decoding) | 9.8 s | 2.6 s |
-| **Total** | **46.0 s** | **10.0 s** |
+| First scan | 0.8 s | 10.5 s |
+| Scanning again | 1.2 s | 10.0 s |
+| Background check, one thread | 4.1 s | 33 s |
+| Longest wait after pressing Stop | 0.02 s | 0.03 s |
+| Preview of everything recommended | 0.2 s | 6.4 s |
+| Moving it into the Drawer | 0.3 s | 9.3 s |
+| Putting it all back | 0.2 s | 6.9 s |
+| Peak memory | 25 MB | 29 MB |
 
-Five changes, in the order they mattered:
+A scan keeps five to six cores busy while it runs. Moving takes time only because
+everything is checked once more right before it goes, and both moving and putting
+back look again at what is listed around it. The renames themselves are instant,
+and holding the result took about 1 MB of notes. With nothing cached, a scan is
+as slow as the disk; that has not been measured.
 
-1. **The protected-path table is compiled once.** It is consulted for every
-   entry in a scan, and it was re-folding both the candidate path *and* every
-   rule's own path on each check — roughly 120 path normalisations per file.
-   Rules are now pre-folded at construction and grouped by how they match, and
-   the candidate path is folded once per query. This was almost all of the
-   walk's cost.
-2. **Directory profiles are built during the shared walk.** Detectors used to
-   walk each candidate's subtree to find out how big it was, and the
-   directories they care about are exactly the ones holding most of the files.
-   `ScanContext::profile_of` now returns the profile gathered during the main
-   traversal, falling back to a walk only for paths the scan did not cover.
-3. **Each file is classified once.** Working out whether a file looks
-   generated, authored or like save data was being done inside the
-   per-directory loop — which meant re-lowercasing every path component nine
-   times over, four levels deep, for every file. It is now computed once per
-   file and folded into each containing directory as a plain struct.
-4. **Derived strings are computed once.** A file's lowercased name and
-   extension are produced by the walker and carried on the entry, rather than
-   re-allocated by each of the six detectors that wanted them.
-5. **Hashing runs in parallel.** Duplicate detection is staged — group by size,
-   then a head-and-tail probe, then a full streaming hash — and the stages are
-   embarrassingly parallel. The sink is not `Send`, so the work happens across
-   threads and emission happens after, in order.
+What that rests on:
 
-The last of those got faster for a second reason: the duplicate detector no
-longer hashes files an application maintains for itself, which on a developer's
-machine is most of them.
+1. **One measurement per folder.** Everything a detector or the gate wants to
+   know about a build folder comes from a single pass over it, shared by all of
+   them. The largest folders are exactly the ones several detectors care about.
+2. **Work is split by folder, not by root.** Threads take the next unread
+   folder from a shared queue, so one enormous `target` does not leave the
+   others waiting.
+3. **The protected-path table is compiled once.** Rules are folded at
+   construction and grouped by how they match, and a path is folded once per
+   query. It is consulted for every entry.
+4. **Each file is classified once**, and derived strings such as the lowercased
+   name are produced by the walker and carried on the entry.
+5. **Hashing is staged and parallel.** Duplicates are grouped by size, then by a
+   head-and-tail probe, and only what is left is hashed in full. Files an
+   application maintains for itself are never hashed.
 
-Bounded by construction: large files are streamed rather than read into memory,
-image decoding is capped, directory measurement has an entry budget and admits
-when it was truncated, and the directory index has a ceiling.
+Memory stays flat because nothing keeps a list of files. Folder totals are
+folded into their parents as threads finish, large files are streamed, image
+decoding is capped, and a measured folder has an entry budget and admits when it
+was cut short.
 
 ## Background mode
 
@@ -318,28 +411,30 @@ It goes through the ordinary `start_scan` path, so it takes the same operation
 gate, obeys the same ignore lists, and every candidate passes the same safety
 guard. Two differences:
 
-- **It reads no file contents.** `detectors::glance_set` is `default_set`
-  minus `duplicates` (BLAKE3) and `screenshots` (image decode), with developer
-  verification replaced by metadata-only preliminary discovery. That is what makes it cheap enough to run
-  unattended, and it is also what makes it incomplete.
+- **It opens nobody's own files.** `detectors::glance_set` is `default_set`
+  minus `duplicates` (BLAKE3), `screenshots` (image decode) and `archives`
+  (checksums). Projects are recognised as in a rummage, on one thread, from the
+  small files that say what they are: manifests, lockfiles, Git's index. That is
+  what makes it cheap enough to run unattended, and it is also what makes it
+  incomplete.
 - **It is bounded in time.** A watchdog sets the same flag the Stop button
   does after ten minutes, so it unwinds through the ordinary cancellation path
   and its partial results are saved *and labelled*.
 
 Because the results are partial, `scan_runs.kind` records `full` or `glance`,
-and the findings screen says which it is looking at. Without that, an empty
-Copies pile after a check reads as "you have no duplicates" when nothing
-opened a file to find out.
+and the findings screen says which it is looking at. Without that, no
+duplicates after a check reads as "you have none" when nothing opened a file to
+find out.
 
 ### Yielding
 
 A background check yields to a person, and never the reverse. The rule lives
 in one place — `begin_operation_as(op, Priority)` and `start_scan_as` — rather
 than at each of the eight call sites, so no command can forget it. A user
-action finding the gate held by a check cancels it and waits up to 1.5 s;
-since a metadata-only scan tests its cancel flag on every 120 ms progress
-tick, that is tens of milliseconds in practice. If the wait runs out, the
-ordinary "Scuttle is busy" refusal is what appears, unchanged.
+action finding the gate held by a check cancels it and waits up to 1.5 s; a check
+tests its cancel flag between folders, so that is tens of milliseconds in
+practice. If the wait runs out, the ordinary "Scuttle is busy" refusal is what
+appears, unchanged.
 
 Lock ordering is `running` → `gate`, consistently. The yielding half of
 `begin_operation_as` inspects the running scan, so `start_scan_as` — which
@@ -350,11 +445,11 @@ already holds that lock — goes to `claim_gate` directly.
 Expiry used to run once per launch, and `Drawer.tsx` said so. An application
 that stays in the menu bar starts far less often, so the same promise would
 quietly have become "after N days, eventually". The scheduler therefore sweeps
-on its tick as well, under the previously unused `Operation::Sweep`.
+on its tick as well, under `Operation::Sweep`.
 
 This preserves the existing contract rather than changing it: an item still
 expires after exactly the days it was given, and only items the user placed in
-the drawer under a stated date are ever removed. With background mode off,
+the Drawer under a stated date are ever removed. With background mode off,
 behaviour is byte-for-byte what it was.
 
 Startup work is claimed once per process (`AppState::claim_startup`), so

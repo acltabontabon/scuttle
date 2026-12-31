@@ -28,13 +28,14 @@ const rand = (seed) => {
  * -------------------------------------------------------------------------- */
 
 const GLYPHS = {
+  builds: `<path d="M9.6 7.2 L4 13.4 L9.6 19.8"/><path d="M18.4 7 L24 13.4 L18.4 19.8"/><path d="M15.6 4.4 L12.4 22.4"/>`,
   installers: `<path d="M4 8.4 L14 3.4 L24 8.4 L24 18 L14 23 L4 18 Z"/><path d="M4 8.4 L14 13.4 L24 8.4"/><path d="M14 13.4 L14 23"/>`,
   ghosts: `<path d="M6 21 L6 10 C6 5.4 9.6 2.5 14 2.5 C18.4 2.5 22 5.4 22 10 L22 21 L18.6 18 L15.4 21 L12.2 18 L9 21 Z"/><circle cx="11.2" cy="10.6" r="1.3"/><circle cx="17" cy="10.6" r="1.3"/>`,
   copies: `<rect x="3.4" y="3.6" width="13.4" height="13.4" rx="1.6"/><rect x="9.6" y="8.6" width="13.4" height="13.4" rx="1.6"/>`,
   screenshots: `<rect x="3.5" y="5.5" width="15" height="11" rx="1.4"/><rect x="8" y="9" width="15" height="11" rx="1.4"/><path d="M11 15.5 L14.4 12.6 L17 14.8 L20 11.6"/>`,
   doc: `<rect x="5" y="2.5" width="18" height="21" rx="2"/><path d="M9 9 H19 M9 13 H19 M9 17 H15"/>`,
 };
-const KINDS = ['installers', 'ghosts', 'copies', 'screenshots'];
+const KINDS = ['builds', 'ghosts', 'installers', 'copies'];
 const svg = (kind, attrs = '') =>
   `<svg viewBox="0 0 28 26" ${attrs} aria-hidden="true" focusable="false">${GLYPHS[kind]}</svg>`;
 
@@ -207,6 +208,7 @@ const LINES = [
   'I only take what you’ve looked at.',
   'You choose what stays. I just find it.',
   'Eleven screenshots of the same thing? Bold.',
+  'Four copies of one build. I didn’t ask.',
 ];
 
 function setUpCritter() {
@@ -477,7 +479,7 @@ function setUpDrawer() {
   if (!section || !drawer || !host) return;
 
   const ITEMS = [
-    { kind: 'installers', x: 0.12 }, { kind: 'doc', x: 0.28 }, { kind: 'screenshots', x: 0.44 },
+    { kind: 'installers', x: 0.12 }, { kind: 'builds', x: 0.28 }, { kind: 'screenshots', x: 0.44 },
     { kind: 'copies', x: 0.6 }, { kind: 'ghosts', x: 0.76 }, { kind: 'doc', x: 0.36 },
   ];
   host.innerHTML = ITEMS.map((item) => svg(item.kind)).join('');
@@ -627,11 +629,23 @@ function setUpDemo() {
   const previews = {
     findings: {
       src: './media/ui-findings.jpg',
-      alt: 'Updated interface preview with sample findings: illustrated categories, clear review actions, and help with skipped places.',
+      alt: 'What turned up: how much could be freed, what is recommended, up for review or protected, and the first project with its builds.',
+    },
+    project: {
+      src: './media/ui-project.jpg',
+      alt: 'One project somebody still works on. Its current build is up for review; what another Rust version left and an old release build are recommended.',
+    },
+    review: {
+      src: './media/ui-review.jpg',
+      alt: 'Before anything moves: a list of everything that would go to the Drawer, its size, and what it costs later.',
+    },
+    drawer: {
+      src: './media/ui-drawer.jpg',
+      alt: 'The Drawer: six things held, each with a button to put it back or remove it for good.',
     },
     home: {
       src: './media/ui-home.jpg',
-      alt: 'Updated Scuttle home preview: Less clutter, More possibility, a Rummage button, and an illustrated little helper.',
+      alt: 'The home screen: Less clutter, More possibility, a Rummage button, and an illustrated little helper.',
     },
   };
   const choices = [...document.querySelectorAll('[data-preview]')];
@@ -648,7 +662,7 @@ function setUpDemo() {
       poster.alt = preview.alt;
       choices.forEach((button) => button.setAttribute('aria-pressed', String(button === choice)));
       show(false);
-      if (caption) caption.textContent = 'Updated interface preview with sample data. The recorded walkthrough shows the previous interface.';
+      if (caption) caption.textContent = 'Interface preview with sample data. The recorded walkthrough shows an earlier version.';
     });
   }
   play.addEventListener('click', () => {
@@ -658,13 +672,13 @@ function setUpDemo() {
       video.muted = true;
       video.loop = true;
       video.playsInline = true;
-      video.setAttribute('aria-label', 'Recorded walkthrough of the previous Scuttle interface, using demonstration files');
+      video.setAttribute('aria-label', 'Recorded walkthrough of an earlier version of Scuttle, using demonstration files');
       video.addEventListener('play', () => show(true));
       video.addEventListener('pause', () => show(false));
       figure.insertBefore(video, play);
       poster?.remove();
       choices.forEach((button) => button.setAttribute('aria-pressed', 'false'));
-      if (caption) caption.textContent = 'Recorded walkthrough of the previous interface, using invented demonstration files. No real file was touched.';
+      if (caption) caption.textContent = 'Recorded walkthrough of an earlier version, using invented demonstration files. No real file was touched.';
     }
     if (video.paused) video.play().catch(() => show(false));
     else video.pause();

@@ -160,14 +160,16 @@ fn tick(state: &AppState, app: &tauri::AppHandle, launched_unix: i64) -> crate::
 
 /// Expire drawer items whose time is up. Never touches anything flagged for
 /// attention — an interrupted move must be understood, not swept.
-fn sweep(state: &AppState) {
-    let Ok(_guard) = state.begin_operation_as(Operation::Sweep, Priority::Background) else {
-        return;
-    };
+pub(crate) fn sweep(state: &AppState) {
     let Ok(quarantine) = state.quarantine() else {
         return;
     };
-    match quarantine.sweep_expired(crate::commands::now_unix()) {
+    let turn = || {
+        state
+            .begin_operation_as(Operation::Sweep, Priority::Background)
+            .ok()
+    };
+    match quarantine.sweep_expired(crate::commands::now_unix(), turn) {
         Ok(0) => {}
         Ok(count) => tracing::info!(count, "expired drawer items removed"),
         Err(err) => tracing::warn!(error = %err, "could not tidy the drawer"),

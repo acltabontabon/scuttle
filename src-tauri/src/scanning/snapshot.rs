@@ -34,9 +34,6 @@ const BATCH: usize = 1000;
 /// What decides whether a file belongs to the reviewed set.
 pub struct SnapshotPolicy<'a> {
     pub protected: &'a ProtectedPaths,
-    /// Files modified within this many seconds of `now_unix` are left out.
-    pub settle_secs: i64,
-    pub now_unix: i64,
     pub cancelled: &'a dyn Fn() -> bool,
     /// The most files to record. [`MAX_ENTRIES`] outside of tests.
     pub limit: u64,
@@ -111,16 +108,6 @@ pub fn record(
             continue;
         };
 
-        if policy.settle_secs > 0 {
-            let Some(mtime_ns) = identity.mtime_ns else {
-                continue;
-            };
-            let modified_secs = mtime_ns.div_euclid(1_000_000_000);
-            if modified_secs > policy.now_unix - policy.settle_secs {
-                continue;
-            }
-        }
-
         if files >= policy.limit {
             truncated = true;
             break;
@@ -151,7 +138,7 @@ pub fn record(
     store.finish_snapshot(
         finding_id,
         state,
-        policy.now_unix,
+        crate::clock::now_unix(),
         files,
         bytes,
         // A folder too large to review as a set keeps the size it was measured

@@ -10,7 +10,7 @@ import { DependencyCaches } from './DependencyCaches'
 
 vi.mock('@/lib/ipc', () => ({ api: {
   dependencyCachePreview: vi.fn(), cancelDependencyCachePreview: vi.fn(async () => {}),
-  chooseDeveloperRoot: vi.fn(async () => '/fixture/custom'),
+  chooseFolder: vi.fn(async () => '/fixture/custom'),
 } }))
 const saved = vi.fn()
 function Fixture({ enabled = false }: { enabled?: boolean }) {

@@ -85,9 +85,10 @@ fi
 
 # --- the pretend home -------------------------------------------------------
 # HOME is the whole isolation mechanism. Scuttle derives its scan roots, its
-# database and its drawer from it, so with HOME pointed here the running
-# application has no way to reach a real file: it has never been told where
-# one is.
+# database and its drawer from it, and when HOME is not this account's own home
+# folder it looks at nothing outside: no other drive, no temporary files, no
+# agent's session folders. So with HOME pointed here the running application has
+# no way to reach a real file.
 node "$here/fixtures.mjs" "$home"
 
 # --- the real application, built the way a release is -----------------------

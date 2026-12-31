@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use chrono::{Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -171,6 +170,8 @@ pub fn discover(state: &AppState, ctx: &ScanContext, roots: &[PathBuf]) -> Resul
         }
         let entries = match std::fs::read_dir(root) {
             Ok(entries) => entries,
+            // Nothing can be loose in a folder nobody has.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
                 result.skipped_locations += 1;
                 continue;
@@ -248,6 +249,7 @@ fn entry(path: &Path, identity: &Identity) -> FileEntry {
     FileEntry {
         path: path.to_owned(),
         size: identity.size,
+        on_disk: identity.size,
         modified_unix: identity.mtime_ns.map(|n| n / 1_000_000_000),
         accessed_unix: None,
         created_unix: None,
@@ -481,8 +483,7 @@ pub fn plan(
             let month = o
                 .identity
                 .mtime_ns
-                .and_then(|n| Local.timestamp_opt(n / 1_000_000_000, 0).single())
-                .map(|d| d.format("%Y-%m").to_string())
+                .and_then(|n| crate::clock::local_month(n.div_euclid(1_000_000_000)))
                 .unwrap_or_else(|| "Unknown date".into());
             folder.push(month);
         }
@@ -568,7 +569,7 @@ pub fn create_batch(state: &AppState, plan_id: &str) -> Result<Batch> {
     }
     let mut batch = Batch {
         id: id(),
-        created_unix: chrono::Utc::now().timestamp(),
+        created_unix: crate::clock::now_unix(),
         kind: plan.kind,
         preference: plan.preference,
         items: plan

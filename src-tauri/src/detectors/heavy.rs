@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use super::naming::display_name;
 use crate::evidence::EvidenceKind;
 use crate::model::{human_bytes, Category, Risk, TargetKind};
+use crate::quarantine::fsx;
 use crate::safety::paths;
 use crate::scanning::{CandidateSink, Detector, FileEntry, Finding, ScanContext};
 
@@ -64,7 +65,7 @@ impl Detector for HeavyStrayDetector {
         if entry.is_dir {
             return;
         }
-        if entry.size >= ctx.options.heavy_threshold {
+        if entry.on_disk >= ctx.options.heavy_threshold {
             self.files.push(entry.clone());
         }
 
@@ -85,7 +86,7 @@ impl Detector for HeavyStrayDetector {
                     files: 0,
                     newest_unix: 0,
                 });
-            total.bytes += entry.size;
+            total.bytes += entry.on_disk;
             total.files += 1;
             total.newest_unix = total.newest_unix.max(modified);
         }
@@ -96,6 +97,13 @@ impl Detector for HeavyStrayDetector {
             if ctx.cancelled() {
                 return;
             }
+            // Large, but something else stands for the same data: letting go of
+            // this one alone would give nothing back.
+            let shared = std::fs::symlink_metadata(&entry.path)
+                .is_ok_and(|meta| fsx::shared(&entry.path, &meta).is_some());
+            if shared {
+                continue;
+            }
             let mut finding = Finding::new(
                 "heavy",
                 Category::HeavyStrays,
@@ -103,7 +111,9 @@ impl Detector for HeavyStrayDetector {
                 display_name(&entry.path),
             )
             .risk(Risk::High)
-            .with(EvidenceKind::LargeSize { bytes: entry.size });
+            .with(EvidenceKind::LargeSize {
+                bytes: entry.on_disk,
+            });
 
             let idle = entry.idle_days(ctx.now_unix);
             if let Some(days) = idle {
@@ -111,7 +121,7 @@ impl Detector for HeavyStrayDetector {
                     finding = finding.with(EvidenceKind::UntouchedFor { days });
                 }
             }
-            sink.emit(finding.saying(file_remark(entry.size, idle)));
+            sink.emit(finding.saying(file_remark(entry.on_disk, idle)));
         }
 
         // Only the most specific qualifying directory in each chain is worth
@@ -218,6 +228,30 @@ mod tests {
             .as_ref()
             .unwrap()
             .contains("isn't calling this junk"));
+    }
+
+    #[test]
+    fn a_large_file_with_another_name_is_not_offered_as_space() {
+        let h = harness();
+        h.materialise(&[fixture_entry("Downloads/big.bin", 400, mb(6))]);
+        let run = || h.run(HeavyStrayDetector::new(), vec![]);
+        assert_eq!(run().len(), 1);
+        std::fs::hard_link(h.path("Downloads/big.bin"), h.scratch().join("kept.bin")).unwrap();
+        let left: Vec<_> = run().into_iter().map(|c| c.target_kind).collect();
+        assert!(!left.contains(&TargetKind::File), "{left:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_large_file_that_is_mostly_holes_is_not_large() {
+        let h = harness();
+        h.materialise(&[fixture_entry("Downloads/note.txt", 400, 10)]);
+        let disk = h.path("Downloads/disk.img");
+        std::fs::File::create(&disk)
+            .unwrap()
+            .set_len(mb(900))
+            .unwrap();
+        assert!(h.run(HeavyStrayDetector::new(), vec![]).is_empty());
     }
 
     #[test]

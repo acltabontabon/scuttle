@@ -108,7 +108,7 @@ export function trackFor(snapshot: MoveSnapshot): Track {
       return { mode: 'indeterminate', fraction: 0, label, detail: null, valueText: label, stopping }
     }
     case 'moving': {
-      const label = stopping ? 'Stopping' : 'Moving into the drawer'
+      const label = stopping ? 'Stopping' : 'Moving to the Drawer'
       if (total === null || total === 0) {
         return { mode: 'indeterminate', fraction: 0, label, detail: null, valueText: label, stopping }
       }
@@ -125,7 +125,7 @@ export function trackFor(snapshot: MoveSnapshot): Track {
       }
     }
     case 'finalizing': {
-      const label = 'Finalizing drawer records'
+      const label = 'Finalizing Drawer records'
       return {
         mode: 'settling',
         fraction: SETTLING_FRACTION,
@@ -178,9 +178,9 @@ export function announcement(snapshot: MoveSnapshot | null, pending: boolean): s
     case 'checking':
       return 'Checking what you picked'
     case 'moving':
-      return 'Moving into the drawer'
+      return 'Moving to the Drawer'
     case 'finalizing':
-      return 'Finalizing drawer records'
+      return 'Finalizing Drawer records'
     default:
       return ''
   }

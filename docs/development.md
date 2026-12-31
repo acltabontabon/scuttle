@@ -2,9 +2,10 @@
 
 ## Prerequisites
 
-- **Rust** 1.89 or newer — [rustup.rs](https://rustup.rs). The locked dependencies
+- **Rust** 1.97 or newer — [rustup.rs](https://rustup.rs). The locked dependencies
   require this minimum; CI pins the exact toolchain in `.github/workflows/ci.yml`.
-- **Node** 22.12 or newer
+- **Node** 22.22.2, 24.15 or 26 and later. ESLint and jsdom ask for these.
+- **Git**, for the tests that build repositories
 - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
 - **Windows**: Microsoft Visual Studio C++ Build Tools, and the WebView2
   runtime (already present on Windows 11 and up-to-date Windows 10)
@@ -26,6 +27,7 @@ npm run rust:test     # Rust unit + integration tests
 npm run rust:clippy   # Rust lints, warnings denied
 npm run rust:fmt      # rustfmt
 npm run check         # all app checks, including release-manifest tests
+npm run audit:deps    # known advisories in all three lockfiles (cargo install cargo-audit)
 
 npm run app:build     # installable artifact for the current platform
 ```
@@ -48,7 +50,7 @@ operation gate. File-changing tests use temporary trees.
 Run the checks on both macOS and Windows through CI. A passing local macOS run
 does not verify Windows filesystem or installer behavior. After those checks,
 follow the native smoke tests in [releasing.md](releasing.md), including putting
-fixture files in the drawer and restoring them, and the update checks in
+fixture files in the Drawer and restoring them, and the update checks in
 [updates.md](updates.md). Browser previews cannot establish those guarantees.
 
 Some existing platform smoke tests inspect the live process list and disk
@@ -62,8 +64,10 @@ With the dev server running, open
 [http://localhost:5273/preview.html](http://localhost:5273/preview.html).
 
 It mounts the real interface against fixture data, with a scene picker for
-every screen and every awkward state — nothing found, a folder with save data
-in it, a screenshot burst, a duplicate group — plus a light/dark switch.
+every screen and every awkward state — nothing found, a look that was not
+complete, a build in use, a folder with save data in it, a duplicate group — plus
+a light/dark switch. Add `?focus` to hide the picker; the screenshots in
+`docs/media/` are taken that way at 1180 × 800.
 
 This is how to work on the interface. Waiting for a real rummage to produce a
 high-risk oddment so you can check its layout is not a good use of an
@@ -78,18 +82,24 @@ It is dev-only: `preview.html` is not an input to the production build, so
 Settings → Diagnostics → Open diagnostics
 ```
 
-Classifies everything and changes nothing. Prints what would be quarantined,
-what would be reviewed, what would merely be surfaced, and the evidence behind
-each, with full paths shown because the report was explicitly requested.
-The dependency cache preview in Settings also shows full paths.
+Classifies everything and changes nothing. It is sorted the way the findings are
+(recommended, for review, protected) with the evidence behind each line, and it
+prints full paths because the report was explicitly requested. What a look could
+not cover comes first. The dependency cache preview in Settings also shows full
+paths.
 
-From a terminal, use `scuttle --dry-run`, or
-`scuttle --dry-run --developer-debris` to include build output. These commands
-classify files and print a report; they do not move files or save a scan.
-Both desktop and terminal dry runs include the dependency cache preview when
-its separate setting is enabled, and honor saved Keep/ignore decisions.
-The desktop command runs on a blocking worker while holding the operation gate,
-so cache inspection cannot freeze the window or overlap a move.
+From a terminal, use `scuttle --dry-run`. Both look where Settings says and honor
+Keep and ignore decisions, so the report shows what a rummage would.
+`--developer-debris` looks in projects even if that is switched off. Neither
+moves a file or saves a scan. Both include the dependency cache preview when its
+separate setting is enabled. The desktop command runs on a blocking worker while
+holding the operation gate, so it cannot freeze the window or overlap a move.
+
+To try it on something other than your own files, point `HOME` at a folder of
+your own making: where Scuttle looks, its database and its Drawer all follow from
+it. On macOS nothing outside that folder is looked at then: no other drive, no
+temporary files, no agent's session folders. Only what is installed and what is
+running still comes from the real computer.
 
 The browser workbench uses sample data. Its controls verify presentation;
 filesystem operations, operating-system permissions and updater installation
@@ -102,14 +112,14 @@ cannot be trusted, and knowing that up front saves debugging the wrong thing.
 ## Dependency cache preview
 
 Settings → Dependency caches → Preview dependency caches → Inspect dependency
-caches starts a foreground, read-only inspection. Enable it separately from
-Developer build artefacts. It uses the shared project-folder preferences, plus
-known cache locations and explicitly added custom locations. It never runs in
+caches starts a foreground, read-only inspection, enabled separately from *Look in
+my projects*. It uses the same project folders, plus known cache locations and
+explicitly added custom locations. It never runs in
 background checks, executes project scripts or downloads dependencies.
 
 Regression fixtures cover queued cancellation and retry, disappearing entries,
 Keep decisions inside version directories, plugin/dependency nesting, shared
-lockfile references, pnpm executable blobs and recovery of legacy drawer items.
+lockfile references, pnpm executable blobs and recovery of legacy Drawer items.
 Reference indexes are built once per inspection; matching each cache entry does
 not walk every project lockfile again. Metadata classification uses the existing
 stat result rather than reopening each entry for its identity.
@@ -150,11 +160,16 @@ fn restoring_never_overwrites_something_that_arrived_in_the_meantime() { … }
 Three layers:
 
 - **Unit tests** live beside the code. Path arithmetic, the protected table,
-  the evidence arithmetic, each detector, the store, quarantine.
-- **Integration tests** (`src-tauri/tests/`) run the whole pipeline over
+  the evidence arithmetic, each detector and recogniser, the store, the Drawers.
+  `workshop/ecosystem_tests.rs` has one small project for every tool Scuttle
+  knows, and checks each time that without the one proving file nothing is found.
+- **Integration tests** (`src-tauri/tests/`) run the whole application over
   fixture filesystems built in a temp directory: a healthy system, an abandoned
-  game, old installers, duplicates, dangerous paths, a developer project, a
-  symlink loop.
+  game, old installers, duplicates, dangerous paths, a symlink loop. `agentic.rs`
+  is the largest: several weeks of work by several coding agents in one made-up
+  home, from the first scan to getting the space back. `damage.rs` breaks the
+  database, `decisions.rs` checks that what somebody kept stays kept, and
+  `locations.rs` moves folders to other drives and leaves links behind.
 - **Frontend tests** cover formatting, voice and colour. The voice tests check
   that the outcome copy contains no exclamation marks, no shouting and no
   manufactured urgency. The palette tests read `tokens.css` itself and assert
@@ -162,9 +177,34 @@ Three layers:
   light palette once shipped small text at 2.76:1.
 
 File-changing tests use temporary fixture trees, never real user files.
-If you need a new tree, extend `src-tauri/tests/fixtures.rs` or the dependency
-cache fixture harness. The platform smoke tests make the narrow read-only
-host checks described above.
+If you need a new tree, extend `src-tauri/tests/fixtures.rs`,
+`tests/support/developer_home.rs` or the dependency cache fixture harness. The
+platform smoke tests make the narrow read-only host checks described above.
+
+### Real drives
+
+Moving things on another drive depends on the filesystem there, so it is tested
+on real ones:
+
+```sh
+scripts/test-volumes.sh
+```
+
+It needs macOS. It makes small disk images (APFS, HFS+ and exFAT), mounts them
+under a temporary folder, runs `tests/volumes.rs` on each, and removes them. That
+test is ignored in the ordinary suite; CI runs the script on its Mac.
+
+### How fast a scan is
+
+```sh
+cargo run --release --example scan_bench --manifest-path src-tauri/Cargo.toml -- 300000
+```
+
+Builds a home with about that many files in a temporary folder and times the
+first scan, another one, a background check, stopping, a preview, moving and
+putting back, with processor time and memory. Give a folder as second argument to
+keep the files for another run; two million of them take a few minutes to make.
+The latest numbers are in [architecture.md](architecture.md#performance).
 
 ## Testing platform assumptions
 
@@ -198,21 +238,28 @@ src/                     React
   dev/                   the design workbench (dev-only)
 
 src-tauri/src/           Rust
-  commands/              IPC surface, app state, dry run
-  scanning/              traversal and orchestration
+  commands/              IPC surface, app state, moves, dry run
+  scanning/              traversal, measuring folders, orchestration
   detectors/             one file per detector
+  workshop/              recognisers: builds, tool caches, agents, games
   dependency_cache/      bounded Maven/Gradle/Node inventory and retention policy
   evidence/              observations → verdicts
   safety/                paths, protected table, action gate
-  quarantine/            move, restore, remove
+  results.rs             findings → groups, levels and totals
+  accounting.rs          every byte counted once
+  kept.rs                what somebody decided to keep
+  quarantine/            the Drawers: move, restore, remove
+  organization/          gathering files into folders, with undo
   storage/               SQLite behind a repository
   platform/              macOS, Windows, and the fixture platform
   space/                 the storage explanation
   background/            the optional scheduler: when to look, what to say
+  updater/               checking, verifying and installing updates
   tray.rs                the menu bar / system tray icon and its menu
   window.rs              show, hide, quit
 
 src-tauri/tests/         end-to-end, over fixture filesystems
+src-tauri/examples/      the scan benchmark
 ```
 
 Background mode has one rule worth knowing before touching it: all the

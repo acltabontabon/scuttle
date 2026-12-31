@@ -5,11 +5,15 @@
 //! two things:
 //!
 //! * Attribution comes from the platform's own records — application bundles,
-//!   the uninstall registry, Steam and Epic manifests — not from folder names
-//!   that happen to contain a product name.
+//!   the uninstall registry, launcher manifests — not from folder names that
+//!   happen to contain a product name. Without such records, nothing here is
+//!   called a leftover.
 //! * Save data and mods are treated as irreplaceable. A game's shader cache
 //!   and a game's saved campaign live side by side, and only one of them is
 //!   disposable.
+//!
+//! What a launcher left in its own libraries is a different question, answered
+//! by [`crate::workshop`].
 //!
 //! When attribution fails entirely the finding goes to Oddments rather than
 //! being dressed up as a confident conclusion.
@@ -31,6 +35,8 @@ const MIN_INTERESTING_BYTES: u64 = 20 * 1024 * 1024;
 const MIN_ODDMENT_BYTES: u64 = 200 * 1024 * 1024;
 /// Recently touched data belongs to something that is still in use.
 const MIN_IDLE_DAYS: u32 = 45;
+/// Often run from wherever it was unpacked, so no record of it says nothing.
+const RUNS_UNINSTALLED: [&str; 2] = ["blender", "godot"];
 
 pub struct GhostDetector {
     seen: Vec<PathBuf>,
@@ -43,9 +49,20 @@ impl GhostDetector {
 
     /// Application data directories: one level of children, each attributed.
     fn examine_app_data(&mut self, ctx: &ScanContext, sink: &mut dyn CandidateSink) {
+        if ctx.apps.is_empty() {
+            ctx.note_incomplete(
+                "Scuttle could not tell which applications are installed, so it did not look for \
+                 leftovers of removed ones",
+            );
+            return;
+        }
         for root in ctx.platform.application_data_roots() {
             if ctx.cancelled() {
                 return;
+            }
+            // Everybody's logs are looked at together, installed or not.
+            if ctx.around.logs.as_ref() == Some(&root) || ctx.is_behind_a_link(&root) {
+                continue;
             }
             let Ok(entries) = std::fs::read_dir(&root) else {
                 continue;
@@ -68,7 +85,7 @@ impl GhostDetector {
                 // A cache with a rule is a cache, not an orphan. The cache
                 // detector may be switched off for this scan; that is a reason
                 // to stay quiet, not to reclassify it as something else.
-                if ctx.cache_rule_owns(&path) {
+                if ctx.cache_rule_owns(&path) || ctx.protected.kept_by_tool(&path).is_some() {
                     continue;
                 }
                 self.seen.push(path.clone());
@@ -82,6 +99,9 @@ impl GhostDetector {
                 }
 
                 let token = display_name(&path);
+                if RUNS_UNINSTALLED.contains(&token.to_lowercase().as_str()) {
+                    continue;
+                }
                 match ctx.apps.attribute(&token) {
                     // Still installed: its data is its own business.
                     Attribution::Installed(_) => continue,
@@ -89,48 +109,11 @@ impl GhostDetector {
                         display,
                         identifier,
                     } => {
-                        self.emit_ghost(ctx, sink, &path, &display, identifier.as_deref(), None);
+                        self.emit_ghost(ctx, sink, &path, &display, identifier.as_deref());
                     }
                     Attribution::Unknown => {
                         self.emit_oddment(ctx, sink, &path, &token);
                     }
-                }
-            }
-        }
-    }
-
-    /// Game libraries: folders sitting in an install root that the launcher
-    /// has no manifest for.
-    fn examine_game_libraries(&mut self, ctx: &ScanContext, sink: &mut dyn CandidateSink) {
-        for library in &ctx.libraries {
-            for install_root in &library.install_roots {
-                if ctx.cancelled() {
-                    return;
-                }
-                let Ok(entries) = std::fs::read_dir(install_root) else {
-                    continue;
-                };
-                for entry in entries.flatten() {
-                    if ctx.cancelled() {
-                        return;
-                    }
-                    let path = entry.path();
-                    let Ok(file_type) = entry.file_type() else {
-                        continue;
-                    };
-                    if file_type.is_symlink() || !file_type.is_dir() {
-                        continue;
-                    }
-                    if ctx.protected.is_protected(&path) || self.seen.contains(&path) {
-                        continue;
-                    }
-                    let folder = display_name(&path);
-                    // The launcher still has this title. Not a ghost.
-                    if library.has_install_dir(&folder) {
-                        continue;
-                    }
-                    self.seen.push(path.clone());
-                    self.emit_ghost(ctx, sink, &path, &folder, None, Some(library.kind.label()));
                 }
             }
         }
@@ -144,7 +127,6 @@ impl GhostDetector {
         path: &Path,
         display: &str,
         identifier: Option<&str>,
-        library: Option<&'static str>,
     ) {
         let profile = ctx.profile_of(path);
         if profile.bytes < MIN_INTERESTING_BYTES || profile.is_empty() {
@@ -166,15 +148,9 @@ impl GhostDetector {
             .classified();
         finding.target_kind = TargetKind::Directory;
 
-        finding = match library {
-            Some(library) => finding.with(EvidenceKind::GameNotInLibrary {
-                app: display.to_string(),
-                library: library.to_string(),
-            }),
-            None => finding.with(EvidenceKind::ApplicationNotInstalled {
-                app: display.to_string(),
-            }),
-        };
+        finding = finding.with(EvidenceKind::ApplicationNotInstalled {
+            app: display.to_string(),
+        });
 
         if let Some(id) = identifier {
             finding = finding.with(EvidenceKind::MatchesApplicationId { id: id.to_string() });
@@ -213,7 +189,7 @@ impl GhostDetector {
             None => {}
         }
 
-        sink.emit(finding.saying(ghost_remark(display, &profile, idle_days, library)));
+        sink.emit(finding.saying(ghost_remark(display, &profile, idle_days)));
     }
 
     /// Something big that Scuttle genuinely cannot identify.
@@ -275,11 +251,10 @@ impl Detector for GhostDetector {
     }
 
     fn rummaging_note(&self) -> &'static str {
-        "Seeing what your games left behind"
+        "Seeing what removed applications left behind"
     }
 
     fn probe(&mut self, ctx: &ScanContext, sink: &mut dyn CandidateSink) {
-        self.examine_game_libraries(ctx, sink);
         self.examine_app_data(ctx, sink);
     }
 }
@@ -306,26 +281,14 @@ fn save_reason(profile: &ContentProfile) -> String {
     }
 }
 
-fn ghost_remark(
-    display: &str,
-    profile: &ContentProfile,
-    idle_days: u32,
-    library: Option<&'static str>,
-) -> String {
+fn ghost_remark(display: &str, profile: &ContentProfile, idle_days: u32) -> String {
     let size = human_bytes(profile.bytes);
     if profile.save_data > 0 {
         return format!(
             "{display} is gone, but this is not only leftovers.\n\nThere is something in here that looks like saved progress. Scuttle will not suggest removing it."
         );
     }
-    match library {
-        Some(library) => format!(
-            "{library} has no installation of {display}.\n\n{size} stayed behind, untouched for {idle_days} days."
-        ),
-        None => format!(
-            "The app is gone.\n\nThis isn't.\n\n{size}, last touched {idle_days} days ago."
-        ),
-    }
+    format!("The app is gone.\n\nThis isn't.\n\n{size}, last touched {idle_days} days ago.")
 }
 
 #[cfg(test)]
@@ -333,16 +296,18 @@ mod tests {
     use super::*;
     use crate::detectors::test_support::*;
     use crate::model::{Confidence, RecommendedAction};
-    use crate::platform::games::{GameInstall, GameLibrary, LibraryKind};
     use crate::safety::assess::{CautionKind, Eligibility, Impact};
 
     fn mb(n: u64) -> u64 {
         n * 1024 * 1024
     }
 
-    /// A harness whose application-data root is `~/AppData`.
+    /// A harness whose application-data root is `~/AppData`, on a computer
+    /// with at least one application on it.
     fn app_data_harness(apps: &[(&str, Option<&str>)]) -> Harness {
-        let h = Harness::with_apps(apps);
+        let mut apps = apps.to_vec();
+        apps.push(("Calculator", Some("org.example.calculator")));
+        let h = Harness::with_apps(&apps);
         std::fs::create_dir_all(h.path("AppData")).unwrap();
         h
     }
@@ -535,66 +500,39 @@ mod tests {
 
     #[test]
     fn a_known_cache_is_never_reclassified_as_a_ghost() {
-        // The Go build cache has a rule, but that rule only fires when
-        // developer debris is switched on. With it off, the ghost detector
-        // must stay quiet rather than announce that "go-build is not
-        // installed" — a wrong answer delivered more confidently.
+        // With developer cleanup off nobody speaks for a package manager's
+        // cache. That is a reason to stay quiet, not to announce that
+        // "homebrew is not installed": a wrong answer, delivered confidently.
         let mut h = app_data_harness(&[]);
-        h.materialise(&[fixture_entry("AppData/go-build/aa/blob.bin", 400, mb(80))]);
+        h.materialise(&[fixture_entry("AppData/homebrew/aa/blob.bin", 400, mb(80))]);
         h.caches = vec![crate::platform::caches::CacheRule {
-            owner: "Go",
-            label: "Go build cache",
-            path: h.path("AppData/go-build"),
+            owner: "Homebrew",
+            label: "Homebrew downloads",
+            path: h.path("AppData/homebrew"),
             safety: crate::platform::caches::CacheSafety::Regenerates,
             owner_process: None,
             developer_only: true,
-            settle_secs: 0,
         }];
-
-        let candidates = h.run_bare(GhostDetector::new());
-        assert!(
-            candidates.is_empty(),
-            "a path a cache rule owns must not become a ghost: {candidates:#?}"
-        );
+        assert!(h.run_bare(GhostDetector::new()).is_empty());
     }
 
     #[test]
-    fn a_game_the_launcher_forgot_is_found() {
-        let mut h = Harness::new();
-        let common = h.path("Steam/steamapps/common");
-        std::fs::create_dir_all(&common).unwrap();
-        h.libraries = vec![GameLibrary {
-            kind: LibraryKind::Steam,
-            root: h.path("Steam"),
-            install_roots: vec![common.clone()],
-            generated_roots: vec![],
-            installed: vec![GameInstall {
-                name: "Hades".into(),
-                id: "1145360".into(),
-                install_dir: Some(common.join("Hades")),
-            }],
-        }];
-        h.materialise(&[
-            fixture_entry("Steam/steamapps/common/Hades/game.pak", 400, mb(50)),
-            fixture_entry(
-                "Steam/steamapps/common/Cyberpunk 2077/shadercache/a.bin",
-                400,
-                mb(80),
-            ),
-        ]);
-
-        let candidates = h.run_bare(GhostDetector::new());
-        let c = one(&candidates);
-        assert_eq!(c.display_name, "Cyberpunk 2077");
-        assert!(c
-            .evidence
-            .iter()
-            .any(|e| matches!(&e.kind, EvidenceKind::GameNotInLibrary { library, .. } if library == "Steam")));
-        assert!(c
-            .remark
-            .as_ref()
-            .unwrap()
-            .contains("Steam has no installation"));
+    fn without_a_list_of_applications_nothing_is_called_a_leftover() {
+        let h = Harness::new();
+        h.materialise(&[fixture_entry(
+            "AppData/com.sublimetext.4/Cache/a.cache",
+            300,
+            mb(40),
+        )]);
+        let ctx = h.context();
+        let outcome = crate::scanning::run(
+            "test",
+            &ctx,
+            vec![Box::new(GhostDetector::new())],
+            &crate::scanning::SilentObserver,
+        );
+        assert!(outcome.candidates.is_empty());
+        assert!(outcome.summary.incomplete[0].contains("which applications are installed"));
     }
 
     #[test]

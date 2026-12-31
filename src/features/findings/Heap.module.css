@@ -1,37 +1,17 @@
-/* Open specimens on the paper. Type and a drawn object make the affordance. */
-.heap { position: relative; display: flex; flex-direction: column; align-items: center; width: 100%; padding: 8px 14px 12px; text-align: center; border-radius: 4px; transition: color var(--quick); }
-.heap:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
-.index { position: absolute; left: 14px; top: 10px; font-size: 10px; letter-spacing: .08em; color: var(--ink-faint); }
-.openArrow { position: absolute; top: 8px; right: 14px; color: var(--ink-faint); opacity: 0; transition: transform var(--quick), opacity var(--quick); }
-.heap:hover .openArrow, .heap:focus-visible .openArrow { transform: translateX(3px); opacity: 1; }
-.objects { position: relative; width: 138px; height: 82px; margin: 0 auto 10px; color: var(--ink); transform: scale(var(--heap-scale, 1)); transform-origin: bottom center; }
-.object { position: absolute; }
-.heap[data-category='ghosts'] .objects, .heap[data-category='installers'] .objects { color: var(--honey-ink); }
-.heap[data-category='screenshots'] .objects, .heap[data-category='caches'] .objects { color: var(--moss-ink); }
-.shadow { position: absolute; left: 50%; bottom: 6px; width: 72px; height: 12px; transform: translateX(-50%); border-radius: 50%; background: var(--ground); filter: blur(7px); opacity: .4; }
-.label { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
-.name { font-family: var(--serif); font-size: 23px; letter-spacing: -.025em; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 7px; text-decoration-thickness: 1px; transition: text-decoration-color var(--quick); }
-.heap:hover .name { text-decoration-color: var(--honey); }
-.size { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; margin-top: 6px; }
-.count { font-size: var(--type-whisper); color: var(--ink-faint); }
-.suggested { display: inline-flex; align-items: center; gap: 4px; color: var(--honey-ink); }
-.suggestedDot { width: 5px; height: 5px; border-radius: 50%; background: var(--honey); }
-.hint { font-family: var(--serif); font-size: 14px; font-style: italic; line-height: 1.45; color: var(--ink-soft); max-width: 24ch; margin-top: 2px; }
-.dust { display: none; }
+/* A handful of drawn objects on the paper. Type and a drawing make the affordance. */
+.heap { position: relative; display: grid; justify-items: center; align-content: start; gap: 2px; padding: 4px 2px 8px; text-align: center; border-radius: 8px; transition: opacity var(--quick), background var(--quick); }
+.heap:hover { background: color-mix(in srgb, var(--paper-raised) 70%, transparent); }
+.heap[aria-pressed='true'] { background: var(--paper-raised); box-shadow: inset 0 -2px 0 var(--honey); }
+.heap[data-dimmed] { opacity: .55; }
+.heap[data-dimmed]:hover, .heap[data-dimmed]:focus-visible { opacity: 1; }
+.objects { position: relative; width: 78px; height: 44px; margin-bottom: 4px; color: var(--ink); transform: scale(var(--heap-scale, 1)); transform-origin: bottom center; }
+.object { position: absolute; left: 50%; bottom: 8px; transform: translate(var(--x), var(--y)) rotate(var(--r)); animation: settle 620ms var(--settle) backwards; }
+.heap[data-category='developer_debris'] .objects, .heap[data-category='installers'] .objects, .heap[data-category='games'] .objects, .heap[data-category='ghosts'] .objects { color: var(--honey-ink); }
+.heap[data-category='dev_caches'] .objects, .heap[data-category='caches'] .objects, .heap[data-category='game_dev'] .objects, .heap[data-category='screenshots'] .objects { color: var(--moss-ink); }
+.shadow { position: absolute; left: 50%; bottom: 3px; width: 52px; height: 9px; transform: translateX(-50%); border-radius: 50%; background: var(--ground); filter: blur(6px); opacity: .4; }
+.name { font-family: var(--serif); font-size: 13.5px; line-height: 1.2; text-wrap: balance; }
+.size { white-space: nowrap; font-size: var(--type-whisper); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 @keyframes settle {
   from { opacity: 0; transform: translate(var(--x), calc(var(--y) - 12px)) rotate(0deg); }
-  to { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
 }
-
-.objects { height: 66px; margin-bottom: 8px; }
-.heap { padding-block: 4px 8px; }
-.name { font-size: 22px; line-height: 1.2; }
-.label { gap: 3px; }
-.hint { font-size: 13px; line-height: 1.35; }
-.label { display: grid; grid-template-columns: auto auto; justify-content: center; align-items: baseline; gap: 4px 8px; }
-.name, .hint { grid-column: 1 / -1; }
-.size { margin-top: 4px; }
-.count { white-space: nowrap; }
-.hint { justify-self: center; }
-.objects { height: 60px; }
-.object { animation: settle 620ms var(--settle) backwards; }
+:global([data-motion='still']) .object { animation: none; }

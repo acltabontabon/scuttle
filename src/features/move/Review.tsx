@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { useStore } from '@/app/store'
-import { bytes } from '@/lib/format'
+import { useModal } from '@/components/useModal'
+import { atLeast, bytes } from '@/lib/format'
 import type { CautionKind, MovePlan, MoveRequest, PlannedItem } from '@/lib/types'
 
-import { IMPACT_WORDS, canConfirm, confirmLabel, restoreLines, shapeLine } from './reviewing'
+import {
+  IMPACT_WORDS,
+  canConfirm,
+  confirmLabel,
+  restoreLines,
+  shapeLine,
+  worthAnotherLook,
+} from './reviewing'
 import styles from './Review.module.css'
 
 /**
@@ -19,48 +27,16 @@ import styles from './Review.module.css'
  * whatever this screen does.
  */
 export function Review() {
-  const { review, closeReview, confirmReview } = useStore()
+  const { review, closeReview, confirmReview, reviewAgain } = useStore()
   // Keyed by the request it was given for, so a new review starts with
   // nothing accepted by construction rather than by an effect resetting it.
   const [accepted, setAccepted] = useState<{ for: MoveRequest | null; kinds: Set<CautionKind> }>({
     for: null,
     kinds: new Set(),
   })
-  const sheetRef = useRef<HTMLElement>(null)
-  const cancelRef = useRef<HTMLButtonElement>(null)
+  const sheet = useModal<HTMLElement>(review ? 'review' : null, closeReview)
   const plan = review?.plan ?? null
-
-  useEffect(() => {
-    if (!review) return
-    const returnTo = document.activeElement as HTMLElement | null
-    cancelRef.current?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        closeReview()
-        return
-      }
-      if (event.key !== 'Tab' || !sheetRef.current) return
-      const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      )
-      if (focusable.length === 0) return
-      const first = focusable[0]!
-      const last = focusable[focusable.length - 1]!
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => {
-      window.removeEventListener('keydown', onKey, true)
-      returnTo?.focus?.()
-    }
-  }, [review, closeReview])
+  const again = plan ? worthAnotherLook(plan) : []
 
   if (!review) return null
 
@@ -77,7 +53,7 @@ export function Review() {
     <>
       <div className={styles.scrim} onClick={closeReview} />
       <section
-        ref={sheetRef}
+        ref={sheet}
         className={styles.sheet}
         role="dialog"
         aria-modal="true"
@@ -96,8 +72,14 @@ export function Review() {
           {plan && (
             <>
               <ul className={styles.items}>
-                {plan.items.map((item) => (
-                  <Item key={`${item.finding_id}-${item.path}`} item={item} />
+                {/* What will not move, and why, comes first: it is the part
+                    that differs from what was asked for. */}
+                {[...plan.items.filter(stays), ...plan.items.filter((i) => !stays(i))].map((item) => (
+                  <Item
+                    key={`${item.finding_id}-${item.path}`}
+                    item={item}
+                    brief={plan.items.length > 3}
+                  />
                 ))}
               </ul>
 
@@ -128,7 +110,16 @@ export function Review() {
 
               <section className={styles.where}>
                 <h3 className={styles.sectionTitle}>Where it goes</h3>
-                <p className={`${styles.path} selectable`}>{plan.drawer}</p>
+                {plan.drawers.map((drawer) => (
+                  <p key={drawer} className={`${styles.path} selectable`}>
+                    {drawer}
+                  </p>
+                ))}
+                {plan.drawers.length > 1 && (
+                  <p className={styles.restore}>
+                    Everything stays on the drive it is on, so nothing is copied from one to another.
+                  </p>
+                )}
                 {restoreLines(plan).map((line) => (
                   <p key={line} className={styles.restore}>
                     {line}
@@ -140,9 +131,14 @@ export function Review() {
         </div>
 
         <footer className={styles.actions}>
-          <button ref={cancelRef} className={styles.action} onClick={closeReview}>
+          <button data-autofocus className={styles.action} onClick={closeReview}>
             {plan && plan.ready === 0 ? 'Close' : 'Cancel'}
           </button>
+          {again.length > 0 && (
+            <button className={styles.action} onClick={() => void reviewAgain(again)}>
+              Look again
+            </button>
+          )}
           {plan && plan.ready > 0 && (
             <button
               className={`${styles.action} ${styles.primary}`}
@@ -171,43 +167,65 @@ function summary(plan: MovePlan): string {
   return `${what}, ${bytes(plan.ready_bytes)}, would go to the Drawer.${tail}`
 }
 
-function Item({ item }: { item: PlannedItem }) {
-  const reasons = item.reasons.filter((r) => !r.negative).slice(0, 3)
-  const against = item.reasons.filter((r) => r.negative).slice(0, 3)
+const stays = (item: PlannedItem) => item.status !== 'ready'
+
+/**
+ * One thing that would move. In a long list only what it is and what it costs
+ * are on the page; the exact place and the reasons are one click away.
+ */
+function Item({ item, brief }: { item: PlannedItem; brief: boolean }) {
+  const why = (
+    <>
+      {item.path && <p className={`${styles.path} selectable`}>{item.path}</p>}
+      {item.pieces.length > 0 && (
+        <p className={`${styles.path} selectable`}>
+          {item.pieces.join(', ')}
+          {item.contains !== null &&
+            item.contains > item.pieces.length &&
+            ` and ${(item.contains - item.pieces.length).toLocaleString('en-US')} more`}
+        </p>
+      )}
+      {item.status === 'ready' && <Reasons item={item} />}
+    </>
+  )
   return (
     <li className={styles.item} data-status={item.status}>
       <div className={styles.itemHead}>
         <span className={styles.itemName}>{item.display_name}</span>
-        <span className={styles.itemSize}>{item.size_is_lower_bound ? 'at least ' : ''}{bytes(item.size)}</span>
+        <span className={styles.itemSize}>{atLeast(item.size, item.size_is_lower_bound === true)}</span>
       </div>
-      {item.path && <p className={`${styles.path} selectable`}>{item.path}</p>}
+      {stays(item) && item.note && <p className={styles.note}>{item.note}</p>}
       <p className={styles.shape}>
-        {shapeLine(item)} · {IMPACT_WORDS[item.impact]}
+        {shapeLine(item)} {item.cost ?? `${IMPACT_WORDS[item.impact]}.`}
       </p>
-      {item.status !== 'ready' && item.note && <p className={styles.note}>{item.note}</p>}
-      {item.status === 'ready' && (
-        <>
-          {reasons.length + against.length > 0 && (
-            <ul className={styles.reasons}>
-              {reasons.map((r) => (
-                <li key={r.summary}>
-                  <span aria-hidden="true">✓</span> {r.summary}
-                </li>
-              ))}
-              {against.map((r) => (
-                <li key={r.summary} data-negative="true">
-                  <span aria-hidden="true">✗</span> {r.summary}
-                </li>
-              ))}
-            </ul>
-          )}
-          {item.cautions.length > 0 && (
-            <p className={styles.itemCautions}>
-              {item.cautions.map((c) => c.detail).join(' ')}
-            </p>
-          )}
-        </>
+      {item.status === 'ready' && item.cautions.length > 0 && (
+        <p className={styles.itemCautions}>{item.cautions.map((c) => c.detail).join(' ')}</p>
+      )}
+      {brief ? (
+        <details className={styles.more}>
+          <summary>Where and why</summary>
+          {why}
+        </details>
+      ) : (
+        why
       )}
     </li>
+  )
+}
+
+function Reasons({ item }: { item: PlannedItem }) {
+  const shown = [
+    ...item.reasons.filter((r) => !r.negative).slice(0, 3),
+    ...item.reasons.filter((r) => r.negative).slice(0, 3),
+  ]
+  if (shown.length === 0) return null
+  return (
+    <ul className={styles.reasons}>
+      {shown.map((r) => (
+        <li key={r.summary} data-negative={r.negative}>
+          <span aria-hidden="true">{r.negative ? '✗' : '✓'}</span> {r.summary}
+        </li>
+      ))}
+    </ul>
   )
 }

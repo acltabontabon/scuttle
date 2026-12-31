@@ -29,8 +29,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::evidence::EvidenceKind;
-use crate::model::{Category, CleanupCandidate, Confidence, RecommendedAction, Risk, TargetKind};
+use crate::model::{
+    Category, Cleanup, CleanupCandidate, Confidence, RecommendedAction, Risk, TargetKind,
+};
 use crate::platform::InstallRoot;
+use crate::workshop::{Facts, RepositoryState};
 
 /// What moving an item could disrupt. Ordered from least to most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -92,6 +95,8 @@ pub enum CautionKind {
     InUse,
     /// An application's data: settings, profiles, possibly the person's files.
     ApplicationData,
+    /// Something the person chose to keep would move along with it.
+    HoldsKept,
     /// Part of an application. Moving it will probably break it.
     BreaksApplication,
     /// Scuttle could not work out with any confidence what this is.
@@ -99,11 +104,12 @@ pub enum CautionKind {
 }
 
 impl CautionKind {
-    pub const ALL: [CautionKind; 6] = [
+    pub const ALL: [CautionKind; 7] = [
         CautionKind::RecentlyChanged,
         CautionKind::MayBeYourWork,
         CautionKind::InUse,
         CautionKind::ApplicationData,
+        CautionKind::HoldsKept,
         CautionKind::BreaksApplication,
         CautionKind::Uncertain,
     ];
@@ -120,6 +126,7 @@ impl CautionKind {
                 "Some of this is an application's own data. It can hold settings or files you \
                  made, and the application may miss it."
             }
+            CautionKind::HoldsKept => "Some of this holds something you chose to keep.",
             CautionKind::BreaksApplication => {
                 "This is part of an application. Moving it will probably stop that application \
                  working until you put it back."
@@ -189,41 +196,67 @@ pub fn assess(candidate: &CleanupCandidate, now_unix: i64) -> Assessment {
         _ => None,
     });
 
+    let facts = candidate.details.facts.as_deref();
     let impact = if install.is_some() {
         Impact::ApplicationInstall
+    } else if candidate.is_recognised() {
+        // Made by a tool, so it can be made again. Unless it is finished work,
+        // or not entirely accounted for: then it is somebody's until they say
+        // otherwise.
+        let kept_for_a_reason = has(&|k| {
+            matches!(
+                k,
+                EvidenceKind::FinishedOutput { .. }
+                    | EvidenceKind::HoldsWork { .. }
+                    | EvidenceKind::MayNotDownload { .. }
+                    | EvidenceKind::Unclassified { .. }
+                    | EvidenceKind::UserContentDetected { .. }
+                    | EvidenceKind::SaveDataDetected { .. }
+            )
+        });
+        match candidate.details.cleanup {
+            Some(cleanup) if facts.is_some_and(Facts::certain) && !kept_for_a_reason => {
+                match cleanup {
+                    Cleanup::Download => Impact::Redownloadable,
+                    Cleanup::Obsolete | Cleanup::Cache | Cleanup::Rebuild => Impact::Regenerable,
+                }
+            }
+            _ => Impact::PersonalFile,
+        }
     } else {
         match candidate.category {
             Category::Caches => Impact::Regenerable,
-            Category::DeveloperDebris
-                if candidate
-                    .developer_artifact()
-                    .is_some_and(|s| s.verified(now_unix)) =>
-            {
-                Impact::Regenerable
-            }
-            Category::DeveloperDebris => Impact::PersonalFile,
             Category::Ghosts | Category::Oddments => Impact::ApplicationData,
             _ if has(&|k| matches!(k, EvidenceKind::InsideApplicationData)) => {
                 Impact::ApplicationData
             }
-            Category::Installers => Impact::Redownloadable,
+            // An archive may have come from anywhere, or from the person.
+            Category::Installers
+                if !has(&|k| matches!(k, EvidenceKind::AlreadyUnpacked { .. })) =>
+            {
+                Impact::Redownloadable
+            }
             _ => Impact::PersonalFile,
         }
     };
 
     let mut cautions = Vec::new();
-    if candidate.category == Category::DeveloperDebris {
-        match candidate.developer_artifact() {
-            Some(state) if state.verified(now_unix) => {},
-            state => cautions.push(Caution { kind: CautionKind::Uncertain,
-                detail: state.map(|s| s.caution(now_unix)).unwrap_or_else(||
-                    "This older finding has no developer verification. Rummage again before moving it.".into()) }),
-        }
+    if candidate.is_recognised() {
+        cautions.extend(doubts(facts, now_unix));
     }
     if let Some((app, how)) = &install {
         cautions.push(Caution {
             kind: CautionKind::BreaksApplication,
             detail: format!("Part of {app} ({how})."),
+        });
+    }
+    if !candidate.kept_inside.is_empty() {
+        cautions.push(Caution {
+            kind: CautionKind::HoldsKept,
+            detail: format!(
+                "You chose to keep {}.",
+                crate::workshop::some_of(&candidate.kept_inside)
+            ),
         });
     }
     if impact == Impact::ApplicationData {
@@ -246,12 +279,29 @@ pub fn assess(candidate: &CleanupCandidate, now_unix: i64) -> Assessment {
                 kind: CautionKind::InUse,
                 detail: format!("{by} appears to be using it."),
             }),
+            EvidenceKind::FinishedOutput { what } => cautions.push(Caution {
+                kind: CautionKind::MayBeYourWork,
+                detail: format!("Finished work: {what}."),
+            }),
+            EvidenceKind::HoldsWork { what } => cautions.push(Caution {
+                kind: CautionKind::MayBeYourWork,
+                detail: format!("It holds {what}."),
+            }),
+            EvidenceKind::MayNotDownload { why } => cautions.push(Caution {
+                kind: CautionKind::Uncertain,
+                detail: format!("It may not be possible to download all of it again: {why}."),
+            }),
+            EvidenceKind::ActivityUnknown => cautions.push(Caution {
+                kind: CautionKind::Uncertain,
+                detail: "Scuttle could not tell whether something is using it.".to_string(),
+            }),
             _ => {}
         }
     }
     // Recency matters for anything that is not rebuilt on demand; a cache is
-    // *supposed* to change all the time.
-    if impact != Impact::Regenerable {
+    // *supposed* to change all the time. Recognised things were asked about
+    // it above, piece by piece.
+    if impact != Impact::Regenerable && !candidate.is_recognised() {
         let recent_evidence = candidate.evidence.iter().find_map(|e| match e.kind {
             EvidenceKind::RecentlyTouched { days } => Some(days as i64),
             _ => None,
@@ -275,7 +325,7 @@ pub fn assess(candidate: &CleanupCandidate, now_unix: i64) -> Assessment {
     }
     let unsure = candidate.confidence == Confidence::Low
         || has(&|k| matches!(k, EvidenceKind::Unclassified { .. }));
-    if unsure && impact != Impact::Regenerable {
+    if unsure && (impact != Impact::Regenerable || candidate.is_recognised()) {
         cautions.push(Caution {
             kind: CautionKind::Uncertain,
             detail: "Scuttle is unsure what this is: the evidence is thin or points both ways."
@@ -285,36 +335,26 @@ pub fn assess(candidate: &CleanupCandidate, now_unix: i64) -> Assessment {
     cautions.sort_by_key(|c| c.kind);
     cautions.dedup_by_key(|c| c.kind);
 
-    let (eligibility, blocked) = if candidate.category == Category::DeveloperDebris
-        && candidate
-            .developer_artifact()
-            .is_some_and(|s| s.repository == crate::detectors::developer::RepositoryState::Tracked)
-    {
-        (
-            Eligibility::Blocked,
-            Some("This folder contains version-controlled files. Scuttle will not move it.".into()),
-        )
-    } else if candidate.risk == Risk::Protected {
-        let rule = candidate.evidence.iter().find_map(|e| match &e.kind {
-            EvidenceKind::ProtectedByRule { rule } => Some(rule.clone()),
+    let (eligibility, blocked) = if candidate.risk == Risk::Protected {
+        let why = candidate.evidence.iter().find_map(|e| match &e.kind {
+            EvidenceKind::ProtectedByRule { rule } => Some(format!("Protected: {rule}.")),
+            EvidenceKind::TrackedFiles => Some(
+                "This folder contains version-controlled files. Scuttle will not move it."
+                    .to_string(),
+            ),
+            EvidenceKind::ForYouToDecide { why } => Some(format!("{why}.")),
             _ => None,
         });
         (
             Eligibility::Blocked,
-            Some(match rule {
-                Some(rule) => format!("Protected: {rule}."),
-                None => "Scuttle will not move this.".to_string(),
-            }),
+            Some(why.unwrap_or_else(|| "Scuttle will not move this.".to_string())),
         )
     } else if impact == Impact::ApplicationInstall {
         (Eligibility::ExplicitOnly, None)
     } else if candidate.recommended_action == RecommendedAction::Quarantine
         && impact.may_expire()
         && cautions.is_empty()
-        && (candidate.category != Category::DeveloperDebris
-            || candidate
-                .developer_artifact()
-                .is_some_and(|s| s.verified(now_unix)))
+        && (!candidate.is_recognised() || facts.is_some_and(|f| f.verified(now_unix)))
     {
         (Eligibility::Suggested, None)
     } else {
@@ -326,6 +366,57 @@ pub fn assess(candidate: &CleanupCandidate, now_unix: i64) -> Assessment {
         eligibility,
         cautions,
         blocked,
+    }
+}
+
+/// What is not certain about something a tool made, said in full.
+fn doubts(facts: Option<&Facts>, now_unix: i64) -> Vec<Caution> {
+    let uncertain = |detail: &str| Caution {
+        kind: CautionKind::Uncertain,
+        detail: detail.to_string(),
+    };
+    let Some(facts) = facts.filter(|f| f.version == crate::workshop::VERSION) else {
+        return vec![uncertain(
+            "An earlier version of Scuttle found this. Rummage again before moving it.",
+        )];
+    };
+    let mut doubts = Vec::new();
+    if !facts.complete {
+        doubts.push(uncertain(
+            "Part of it could not be read, so Scuttle does not know everything in it.",
+        ));
+    }
+    match facts.repository {
+        RepositoryState::NotIgnored => doubts.push(uncertain(
+            "Git does not ignore it, so somebody may have meant to keep it.",
+        )),
+        RepositoryState::Unknown => doubts.push(uncertain(
+            "The repository around it could not be read, so Scuttle cannot tell what is tracked.",
+        )),
+        _ => {}
+    }
+    if !facts.settled(now_unix) {
+        let days = |at: Option<i64>| at.map(|at| (now_unix - at).max(0) / crate::clock::DAY);
+        let recent = match (days(facts.newest_unix), days(facts.project_unix)) {
+            (Some(written), _) if written < i64::from(facts.settle_days) => {
+                format!("Last written {}.", ago(written))
+            }
+            (_, Some(worked)) => format!("The project was worked on {}.", ago(worked)),
+            _ => "Scuttle could not tell when it was last used.".to_string(),
+        };
+        doubts.push(Caution {
+            kind: CautionKind::RecentlyChanged,
+            detail: recent,
+        });
+    }
+    doubts
+}
+
+fn ago(days: i64) -> String {
+    match days {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        d => format!("{d} days ago"),
     }
 }
 
@@ -366,7 +457,7 @@ pub fn with_installation(
         assessment.eligibility = Eligibility::ExplicitOnly;
     }
     let detail = match kind {
-        TargetKind::Directory => format!(
+        TargetKind::Directory | TargetKind::Set => format!(
             "Holds or belongs to {} ({}).",
             install.name,
             install.kind.describe()
@@ -439,6 +530,9 @@ mod tests {
                 ..Default::default()
             },
             assessment: Assessment::default(),
+            details: Default::default(),
+            within: None,
+            kept_inside: Vec::new(),
         }
     }
 

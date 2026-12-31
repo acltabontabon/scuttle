@@ -2,19 +2,24 @@ import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { EMPTY_FINDINGS, SETTINGS, SPACE } from '@/dev/fixtures'
-import { api, watchRummage } from '@/lib/ipc'
-import type { ScanSummary } from '@/lib/types'
+import {
+  CANDIDATES, DRAWER, EMPTY_FINDINGS, FINDINGS, REVIEW_SCENES, SETTINGS, SPACE,
+} from '@/dev/fixtures'
+import { api, watchMoves, watchRemovals, watchRummage } from '@/lib/ipc'
+import type { Candidate, MoveSnapshot, PutBack, ScanSummary } from '@/lib/types'
 import { StoreProvider, useStore, type Store } from './store'
 
 vi.mock('@/lib/ipc', () => ({
   api: {
-    settings: vi.fn(), saveSettings: vi.fn(), findings: vi.fn(), rummage: vi.fn(),
+    about: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), findings: vi.fn(), rummage: vi.fn(),
     space: vi.fn(), moveStatus: vi.fn(), backgroundStatus: vi.fn(),
-    cancelRummage: vi.fn(),
+    cancelRummage: vi.fn(), quarantineList: vi.fn(), removePermanently: vi.fn(), restore: vi.fn(),
+    dismissMove: vi.fn(async () => {}), previewMove: vi.fn(), keep: vi.fn(), ignore: vi.fn(),
+    refreshFindings: vi.fn(),
   },
   watchRummage: vi.fn(),
   watchMoves: vi.fn(async () => () => {}),
+  watchRemovals: vi.fn(async () => () => {}),
   watchBackground: vi.fn(async () => () => {}),
   watchIntents: vi.fn(async () => () => {}),
 }))
@@ -47,6 +52,7 @@ const summary: ScanSummary = {
 beforeEach(async () => {
   vi.clearAllMocks()
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.mocked(api.about).mockResolvedValue({ version: '1', platform: 'test', quarantine_root: '/drawer' })
   vi.mocked(api.settings).mockResolvedValue({ ...SETTINGS })
   vi.mocked(api.findings).mockResolvedValue(EMPTY_FINDINGS)
   vi.mocked(api.moveStatus).mockResolvedValue(null)
@@ -176,4 +182,192 @@ it('does not overwrite a new scan’s space figures with an older measurement', 
     await previous
   })
   expect(store.space?.reclaimable_estimate).toBe(1)
+})
+
+describe('removing for good', () => {
+  const ask = async (ids: string[]) => {
+    vi.mocked(api.quarantineList).mockResolvedValue(DRAWER)
+    await act(async () => { await store.askRemoval(ids) })
+  }
+
+  it('asks the drawer what is there now, and leaves out what cannot be reached', async () => {
+    await ask(['q1', 'q5', 'gone'])
+    expect(store.removal?.items.map((item) => item.id)).toEqual(['q1'])
+    expect(api.removePermanently).not.toHaveBeenCalled()
+    await act(async () => store.closeRemoval())
+    expect(store.removal).toBeNull()
+    await ask(['gone'])
+    expect(store.removal).toBeNull()
+    expect(store.note?.text).toBe('None of that is in the Drawer any more.')
+  })
+
+  it('removes what was shown, once, and says what really came back', async () => {
+    await ask(['q1', 'q3'])
+    const done = deferred<Awaited<ReturnType<typeof api.removePermanently>>>()
+    vi.mocked(api.removePermanently).mockReturnValue(done.promise)
+    let report: Parameters<typeof watchRemovals>[0] | undefined
+    vi.mocked(watchRemovals).mockImplementation(async (tell) => { report = tell; return () => {} })
+    let first!: Promise<void>
+    await act(async () => { first = store.confirmRemoval() })
+    await act(async () => { report?.({ done: 1, total: 2, bytes: 100 }) })
+    expect(store.removal).toMatchObject({ running: true, progress: { done: 1 } })
+    // Neither a second press nor Escape gets in the way of one under way.
+    await act(async () => { await store.confirmRemoval(); store.closeRemoval() })
+    expect(api.removePermanently).toHaveBeenCalledTimes(1)
+    expect(api.removePermanently).toHaveBeenCalledWith(['q1', 'q3'])
+    expect(store.removal?.running).toBe(true)
+    await act(async () => {
+      done.resolve({ removed: 1, bytes: 2 * 1024 ** 3, failed: [{ display_name: 'Google Chrome.dmg', reason: 'It is in use.' }] })
+      await first
+    })
+    expect(store.removal).toBeNull()
+    expect(store.note).toMatchObject({ tone: 'warn', text: '2.00 GB given back. 1 would not go: It is in use.' })
+  })
+})
+
+describe('another look before a move', () => {
+  const { plan } = REVIEW_SCENES.find((scene) => scene.id === 'batch')!
+  const [first, second] = CANDIDATES as [Candidate, Candidate]
+  const open = async (ids: string[]) => {
+    vi.mocked(api.previewMove).mockResolvedValue(plan)
+    await act(async () => { await store.quarantineMany(ids) })
+  }
+
+  it('shows the same review anew, without what is gone', async () => {
+    await open([first.id, second.id])
+    const before = store.review!.request
+    const look = deferred<Candidate[]>()
+    vi.mocked(api.refreshFindings).mockReturnValue(look.promise)
+    let again!: Promise<void>
+    await act(async () => { again = store.reviewAgain([first.id, second.id]) })
+    expect(store.review?.plan).toBeNull()
+    await act(async () => { look.resolve([second]); await again })
+    expect(api.refreshFindings).toHaveBeenCalledWith([first.id, second.id])
+    expect(store.review).toEqual({ request: { kind: 'selection', ids: [second.id] }, plan })
+    // Cautions are accepted for one request, and this is another.
+    expect(store.review!.request).not.toBe(before)
+  })
+
+  it('closes when nothing of it is left', async () => {
+    await open([first.id])
+    vi.mocked(api.previewMove).mockClear()
+    vi.mocked(api.refreshFindings).mockResolvedValue([])
+    await act(async () => { await store.reviewAgain([first.id]) })
+    expect(store.review).toBeNull()
+    expect(api.previewMove).not.toHaveBeenCalled()
+    expect(store.note?.text).toBe('There is nothing left of that to move.')
+  })
+
+  it('stays closed when somebody closed it in the meantime', async () => {
+    await open([first.id])
+    const look = deferred<Candidate[]>()
+    vi.mocked(api.refreshFindings).mockReturnValue(look.promise)
+    await act(async () => {
+      const again = store.reviewAgain([first.id])
+      store.closeReview()
+      look.resolve([first])
+      await again
+    })
+    expect(store.review).toBeNull()
+  })
+
+  it('opens a review of what a move left behind', async () => {
+    vi.mocked(api.previewMove).mockResolvedValue(plan)
+    vi.mocked(api.refreshFindings).mockResolvedValue([first])
+    await act(async () => { await store.reviewAgain([first.id]) })
+    expect(store.review).toEqual({ request: { kind: 'selection', ids: [first.id] }, plan })
+  })
+})
+
+describe('after a move', () => {
+  const finished: MoveSnapshot = {
+    job_id: 7, rev: 9, phase: 'completed', cancelling: false, total: 1, processed: 1, moved: 1,
+    skipped: 0, failed: 0, moved_bytes: 3 * 1024 ** 3, copied_bytes: 0, label: 'x',
+    report: {
+      outcome: 'completed', moved_files: 1, moved_bytes: 3 * 1024 ** 3, skipped: 0, failed: 0,
+      remaining: 0, cancelled: false, kept: null, notice: null,
+      findings: [{
+        finding_id: 'b4', display_name: 'silakbo: release build files', category: 'developer_debris',
+        unit: 'pieces', status: 'moved', moved: 12, skipped: 0, failed: 0, moved_bytes: 3 * 1024 ** 3,
+        record_id: 'q1', needs_refresh: false, retryable: false, issues: [], refusal: null,
+      }],
+    },
+  }
+  const finish = async (snapshot = finished) => {
+    const tell = vi.mocked(watchMoves).mock.calls.at(-1)![0]
+    await act(async () => { tell(snapshot) })
+  }
+  const offer = (label: string) => store.note!.actions!.find((action) => action.label === label)!
+
+  it('says it still takes up space, and offers both ways on', async () => {
+    await finish()
+    expect(store.note?.text).toBe(
+      'Moved silakbo: release build files to the Drawer. Still taking up 3.00 GB there until you remove it for good.',
+    )
+    expect(store.note?.actions?.map((action) => action.label)).toEqual(['Undo', 'Get the space back…'])
+  })
+
+  it('asks before giving the space back, for exactly what moved', async () => {
+    vi.mocked(api.quarantineList).mockResolvedValue(DRAWER)
+    await finish()
+    await act(async () => offer('Get the space back…').run())
+    expect(store.removal?.items.map((item) => item.id)).toEqual(['q1'])
+    expect(api.removePermanently).not.toHaveBeenCalled()
+  })
+
+  it('undoes it, and is honest when part of it could not go back', async () => {
+    vi.mocked(api.quarantineList).mockResolvedValue(DRAWER)
+    const outcome = { path: '/x', restored: 10, remaining: 2, renamed: false, failed: [] }
+    let answer: (back: PutBack[]) => void = () => {}
+    vi.mocked(api.restore).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    await finish()
+    await act(async () => offer('Undo').run())
+    expect(api.restore).toHaveBeenCalledWith(['q1'])
+    expect(store.note?.text).toBe('Putting it back…')
+    await act(async () => answer([{ id: 'q1', outcome, refusal: null }]))
+    expect(store.note).toMatchObject({ tone: 'warn', text: 'Put back 10 of 12. 2 could not go back and are still in the Drawer.' })
+  })
+})
+
+describe('decisions', () => {
+  const [group] = FINDINGS.groups
+
+  it('keeps several things in one go', async () => {
+    await act(async () => { await store.keep(group!.items) })
+    expect(api.keep).toHaveBeenCalledWith(group!.items.map((item) => item.id))
+    expect(store.note?.text).toBe(
+      'Keeping 5 things. They come up again only if something changes about them.',
+    )
+  })
+
+  it('names the project it will not bring up again', async () => {
+    await act(async () => { await store.ignore(group!.items[0]!, 'origin') })
+    expect(api.ignore).toHaveBeenCalledWith(group!.items[0]!.id, 'origin')
+    expect(store.note?.text).toContain('will not bring up silakbo again')
+  })
+})
+
+describe('starting', () => {
+  it('says nothing when all is well', () => {
+    expect(store.note).toBeNull()
+  })
+
+  it('says so, for as long as it takes, when its own notes had to be started again', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(api.about).mockResolvedValue({
+        version: '1', platform: 'test', quarantine_root: '/drawer', started_over: true,
+      })
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      await act(async () => { root.render(<StoreProvider><Probe /></StoreProvider>) })
+      await act(async () => { vi.advanceTimersByTime(60_000) })
+      expect(store.note).toMatchObject({ tone: 'warn' })
+      expect(store.note?.text).toContain('Everything in the Drawer is still there')
+      await act(async () => store.dismissNote())
+      expect(store.note).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

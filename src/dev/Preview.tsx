@@ -17,6 +17,7 @@ import {
   FINDINGS,
   GLANCE_FINDINGS,
   MOVE_SCENES,
+  REMOVAL_SCENES,
   REVIEW_SCENES,
   SETTINGS,
   SPACE,
@@ -47,15 +48,17 @@ const SCENES: { id: string; label: string; view: View; findings: Findings }[] = 
     view: { name: 'findings' },
     findings: GLANCE_FINDINGS,
   },
-  { id: 'ghosts', label: 'Ghosts pile', view: { name: 'pile', category: 'ghosts' }, findings: FINDINGS },
-  { id: 'shots', label: 'Screenshots pile', view: { name: 'pile', category: 'screenshots' }, findings: FINDINGS },
+  { id: 'builds', label: 'Only developer builds', view: { name: 'findings', category: 'developer_debris' }, findings: FINDINGS },
+  { id: 'shots', label: 'Only screenshots', view: { name: 'findings', category: 'screenshots' }, findings: FINDINGS },
   { id: 'drawer', label: 'Drawer', view: { name: 'drawer' }, findings: FINDINGS },
   { id: 'space', label: 'Space', view: { name: 'space' }, findings: FINDINGS },
   { id: 'settings', label: 'Settings', view: { name: 'settings' }, findings: FINDINGS },
 ]
 
 const DETAILS: { id: string; label: string }[] = [
-  { id: 'g1', label: 'Detail: confident ghost' },
+  { id: 'b2', label: 'Detail: old build output' },
+  { id: 'b1', label: 'Detail: current build' },
+  { id: 'g2', label: 'Detail: leftover with work in it' },
   { id: 'g3', label: 'Detail: save data (refused)' },
   { id: 's1', label: 'Detail: screenshot burst' },
   { id: 'h1', label: 'Detail: heavy stray' },
@@ -77,8 +80,10 @@ export function Preview() {
   const streamStart = useRef(0)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [reviewId, setReviewId] = useState<string | null>(null)
+  const [removalId, setRemovalId] = useState<string | null>(null)
   const [burrowId, setBurrowId] = useState<string | null>(null)
   const reviewPlan = REVIEW_SCENES.find((r) => r.id === reviewId)?.plan ?? null
+  const removal = REMOVAL_SCENES.find((r) => r.id === removalId)?.removal ?? null
   const burrowScene = BURROW_SCENES.find((b) => b.id === burrowId) ?? null
 
   const scene = SCENES.find((s) => s.id === sceneId)!
@@ -164,9 +169,8 @@ export function Preview() {
     return {
       view: navigation ?? scene.view,
       go: (view) => {
-        const match = SCENES.find(
-          (s) => s.view.name === view.name && (view.name !== 'pile' || (s.view.name === 'pile' && s.view.category === view.category)),
-        )
+        // Narrowing the findings stays with whichever findings are on screen.
+        const match = view.name === 'findings' && scene.view.name === 'findings' ? null : SCENES.find((s) => s.view.name === view.name)
         if (match) setSceneId(match.id)
         setNavigation(view)
         setDetailId(null)
@@ -226,17 +230,18 @@ export function Preview() {
       quitting: false,
       quarantine: noop,
       quarantineGroup: noop,
-      quarantineConfident: noop,
-      quarantineAllConfident: noop,
-      quarantineMany: noop,
-      emptyDrawer: noop,
+      cleanRecommended: async () => setReviewId('recommended'),
+      quarantineMany: async () => setReviewId('recommended'),
       keep: noop,
       ignore: noop,
       restore: ok,
-      removePermanently: ok,
+      removal,
+      askRemoval: async () => setRemovalId('removal'),
+      confirmRemoval: async () => setRemovalId('removal-running'),
+      closeRemoval: () => setRemovalId(null),
       reveal: noop,
     }
-  }, [scene, navigation, detail, previewSettings, moveScene, detailsOpen, reviewPlan])
+  }, [scene, navigation, detail, previewSettings, moveScene, detailsOpen, reviewPlan, removal])
 
   return (
     <div className={`${styles.workbench} ${focused ? styles.focused : ''}`}>
@@ -276,6 +281,18 @@ export function Preview() {
             className={styles.railItem}
             aria-current={r.id === reviewId}
             onClick={() => setReviewId(reviewId === r.id ? null : r.id)}
+          >
+            {r.label}
+          </button>
+        ))}
+
+        <p className={styles.railTitle}>For good</p>
+        {REMOVAL_SCENES.map((r) => (
+          <button
+            key={r.id}
+            className={styles.railItem}
+            aria-current={r.id === removalId}
+            onClick={() => setRemovalId(removalId === r.id ? null : r.id)}
           >
             {r.label}
           </button>

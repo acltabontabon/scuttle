@@ -16,15 +16,6 @@
   min-height: 0;
 }
 
-.title {
-  font-family: var(--serif);
-  font-size: var(--type-roar);
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: var(--leading-tight);
-  margin: 0;
-}
-
 .line {
   font-size: var(--type-say);
   color: var(--ink-soft);

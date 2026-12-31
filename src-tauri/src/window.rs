@@ -132,13 +132,7 @@ pub fn busy_with_files(state: &AppState) -> bool {
     use crate::commands::Operation;
     matches!(
         state.current_operation(),
-        Some(
-            Operation::Move
-                | Operation::Restore
-                | Operation::EmptyDrawer
-                | Operation::RemoveItem
-                | Operation::Organize
-        )
+        Some(Operation::Move | Operation::Restore | Operation::Remove | Operation::Organize)
     )
 }
 

@@ -152,7 +152,7 @@ impl FileClass {
         };
 
         FileClass {
-            size: entry.size,
+            size: entry.on_disk,
             modified_unix: entry.modified_unix.unwrap_or(0),
             kind,
         }
@@ -312,8 +312,11 @@ mod tests {
     use super::*;
     use crate::detectors::test_support::Harness;
 
-    fn open_table() -> ProtectedPaths {
-        ProtectedPaths::for_home("/nonexistent-home-for-tests")
+    /// Somebody else's table, with the fixture's folder opened up.
+    fn open_table(h: &Harness) -> ProtectedPaths {
+        let mut table = ProtectedPaths::for_home("/nonexistent-home-for-tests");
+        table.approve(&h.home);
+        table
     }
 
     fn never() -> impl Fn() -> bool {
@@ -329,7 +332,7 @@ mod tests {
             crate::detectors::test_support::fixture_entry("g/logs/run.log", 10, 100),
             crate::detectors::test_support::fixture_entry("g/data.cache", 10, 100),
         ]);
-        let p = profile(&h.path("g"), &open_table(), &never());
+        let p = profile(&h.path("g"), &open_table(&h), &never());
         assert_eq!(p.files, 4);
         assert!(p.looks_generated(), "{p:?}");
         assert!(p.generated_reason().contains('%'));
@@ -343,7 +346,7 @@ mod tests {
             crate::detectors::test_support::fixture_entry("g/cache/b.bin", 10, 100),
             crate::detectors::test_support::fixture_entry("g/saves/slot1.sav", 10, 100),
         ]);
-        let p = profile(&h.path("g"), &open_table(), &never());
+        let p = profile(&h.path("g"), &open_table(&h), &never());
         assert_eq!(p.save_data, 1);
         assert_eq!(p.generated, 2);
     }
@@ -357,7 +360,7 @@ mod tests {
             crate::detectors::test_support::fixture_entry("g/c.cache", 10, 100),
             crate::detectors::test_support::fixture_entry("g/notes.docx", 10, 100),
         ]);
-        let p = profile(&h.path("g"), &open_table(), &never());
+        let p = profile(&h.path("g"), &open_table(&h), &never());
         assert_eq!(p.authored, 1);
         assert!(
             !p.looks_generated(),
@@ -369,7 +372,7 @@ mod tests {
     fn an_empty_directory_profiles_as_empty() {
         let h = Harness::new();
         std::fs::create_dir_all(h.path("empty")).unwrap();
-        let p = profile(&h.path("empty"), &open_table(), &never());
+        let p = profile(&h.path("empty"), &open_table(&h), &never());
         assert!(p.is_empty());
         assert!(!p.looks_generated());
     }
@@ -380,7 +383,7 @@ mod tests {
         h.materialise(&[crate::detectors::test_support::fixture_entry(
             "g/a.bin", 10, 10,
         )]);
-        let p = profile(&h.path("g"), &open_table(), &|| true);
+        let p = profile(&h.path("g"), &open_table(&h), &|| true);
         assert!(!p.complete);
     }
 
@@ -411,12 +414,12 @@ mod tests {
             crate::detectors::test_support::fixture_entry("app/notes.docx", 10, 200),
         ]);
 
-        let walked = profile(&h.path("app"), &open_table(), &never());
+        let walked = profile(&h.path("app"), &open_table(&h), &never());
 
         let mut index = DirectoryIndex::with_walk_depth(12);
         walk::walk(
             &h.home,
-            &open_table(),
+            &open_table(&h),
             &WalkOptions {
                 max_depth: 12,
                 report_dirs: true,
@@ -463,6 +466,7 @@ mod tests {
             ext: crate::safety::paths::extension(&path).unwrap_or_default(),
             path,
             size,
+            on_disk: size,
             modified_unix: Some(1_700_000_000),
             accessed_unix: None,
             created_unix: None,
@@ -479,7 +483,7 @@ mod tests {
             crate::detectors::test_support::fixture_entry("g/a.bin", 10, 1000),
             crate::detectors::test_support::fixture_entry("g/sub/b.bin", 10, 2000),
         ]);
-        let p = profile(&h.path("g"), &open_table(), &never());
+        let p = profile(&h.path("g"), &open_table(&h), &never());
         assert_eq!(p.bytes, 3000);
         assert_eq!(p.files, 2);
         assert!(p.complete);

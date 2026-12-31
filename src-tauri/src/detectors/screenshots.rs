@@ -79,8 +79,14 @@ impl ScreenshotDetector {
     }
 
     fn locations<'a>(&'a mut self, ctx: &ScanContext) -> &'a [PathBuf] {
-        self.locations
-            .get_or_insert_with(|| ctx.platform.screenshot_locations())
+        self.locations.get_or_insert_with(|| {
+            // By the names a scan uses: see `roots::resolve`.
+            let home = ctx.protected.home();
+            let known = ctx.platform.screenshot_locations().into_iter();
+            known
+                .map(|place| paths::elsewhere(&place, home).unwrap_or(place))
+                .collect()
+        })
     }
 }
 
@@ -257,8 +263,8 @@ fn emit_burst(
         })
         .collect();
 
-    let total: u64 = sorted.iter().map(|s| s.entry.size).sum();
-    let reclaimable = total.saturating_sub(newest.entry.size);
+    let total: u64 = sorted.iter().map(|s| s.entry.on_disk).sum();
+    let reclaimable = total.saturating_sub(newest.entry.on_disk);
 
     let mut finding = Finding::new(
         "screenshots",

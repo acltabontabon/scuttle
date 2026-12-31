@@ -82,6 +82,9 @@ fn world_on(drawer: Option<PathBuf>, files: &[(&str, &str)]) -> World {
         group: vec![],
         fingerprint,
         assessment: Default::default(),
+        details: Default::default(),
+        within: None,
+        kept_inside: Vec::new(),
     };
     store
         .begin_scan("s1", ScanKind::Full, &ScanOptions::default(), 0)
@@ -109,12 +112,15 @@ impl World {
         ActionContext {
             protected: &self.protected,
             allowed_roots: &self.roots,
+            build_folders: &[],
             // File mechanics, not policy: a person's choice with every caution
             // accepted. Policy has its own tests, in `safety::validate`.
             bidding: Bidding::User,
             acknowledged: &CautionKind::ALL,
             installs: &NO_INSTALL_AREAS,
-            developer_platform: None,
+            platform: None,
+            cancel: None,
+            glance: None,
         }
     }
 
@@ -127,8 +133,6 @@ impl World {
             &self.root,
             &SnapshotPolicy {
                 protected: &self.protected,
-                settle_secs: 0,
-                now_unix: NOW,
                 cancelled: &never,
                 limit: 1_000_000,
             },
@@ -199,8 +203,9 @@ fn a_folder_that_changed_after_the_scan_is_cleaned_file_by_file_not_refused() {
         ("d.bin", "dddd"),
     ]);
 
-    // The world moves: one file is rewritten, one is deleted, a new one
-    // appears. The folder's own timestamp and child count change with it.
+    // The world moves: one file is rewritten, one is deleted, two new ones
+    // appear.
+    crate::detectors::test_support::a_moment();
     fs::write(w.root.join("b.bin"), "bbbb, rewritten and longer").unwrap();
     fs::remove_file(w.root.join("d.bin")).unwrap();
     w.write("e.bin", "brand new");
@@ -361,8 +366,6 @@ fn a_folder_too_big_to_review_is_refused_not_moved_by_a_rule_nobody_read() {
         &w.root,
         &SnapshotPolicy {
             protected: &w.protected,
-            settle_secs: 0,
-            now_unix: NOW,
             cancelled: &never,
             limit: 2,
         },
@@ -863,7 +866,7 @@ fn a_crash_mid_batch_is_settled_from_the_checkpoint_on_the_next_start() {
 
     // In flight: invisible, not counted, not sweepable.
     assert!(w.store.held_quarantine().unwrap().is_empty());
-    assert_eq!(w.q.sweep_expired(i64::MAX / 2).unwrap(), 0);
+    assert_eq!(w.q.sweep_expired(i64::MAX / 2, || Some(())).unwrap(), 0);
 
     let report = w.q.reconcile(2_000).unwrap();
     assert_eq!(
@@ -943,7 +946,7 @@ fn a_copy_published_but_not_yet_removed_from_its_source_is_never_counted_as_move
         "and the verified copy is kept, not deleted"
     );
     // Not eligible for the expiry sweep while it needs a look.
-    assert_eq!(w.q.sweep_expired(i64::MAX / 2).unwrap(), 0);
+    assert_eq!(w.q.sweep_expired(i64::MAX / 2, || Some(())).unwrap(), 0);
 }
 
 #[test]
@@ -981,7 +984,7 @@ fn a_half_written_copy_is_kept_flagged_and_never_shown_as_held_content() {
             held[0].item_count, 0,
             "{step:?}: a partial copy is not content"
         );
-        assert_eq!(w.q.held_bytes().unwrap(), 0);
+        assert_eq!(held[0].size, 0);
     }
 }
 
@@ -1100,6 +1103,7 @@ fn a_whole_item_interrupted_at_each_point_is_settled_by_looking_at_the_disk() {
                 item_count: 1,
                 attention: false,
                 keep: false,
+                details: Default::default(),
             })
             .unwrap();
         q.reconcile(10).unwrap();
@@ -1186,8 +1190,6 @@ fn scuttles_own_files_and_the_drawer_are_never_part_of_a_reviewed_set() {
         &w.root,
         &SnapshotPolicy {
             protected: &protected,
-            settle_secs: 0,
-            now_unix: NOW,
             cancelled: &never,
             limit: 100,
         },
@@ -1197,36 +1199,6 @@ fn scuttles_own_files_and_the_drawer_are_never_part_of_a_reviewed_set() {
     assert_eq!(recorded.files, 1, "only the ordinary file is reviewed");
     let (files, _) = w.store.snapshot_actionable("f1").unwrap();
     assert_eq!(files, 1);
-}
-
-#[test]
-fn recently_touched_files_in_a_settling_folder_are_left_out_of_the_set() {
-    let w = world(&[("old.bin", "old"), ("fresh.bin", "fresh")]);
-    let old = w.root.join("old.bin");
-    fs::File::options()
-        .write(true)
-        .open(&old)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400))
-        .unwrap();
-    let never = || false;
-    let recorded = snapshot::record(
-        &w.store,
-        "f1",
-        &w.root,
-        &SnapshotPolicy {
-            protected: &w.protected,
-            settle_secs: 86_400,
-            now_unix: chrono::Utc::now().timestamp(),
-            cancelled: &never,
-            limit: 100,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        recorded.files, 1,
-        "only the file untouched for a day qualifies"
-    );
 }
 
 #[test]
@@ -1333,10 +1305,13 @@ fn real_second_volume_a_whole_folder_is_refused_and_nothing_is_lost() {
     let ctx = ActionContext {
         protected: &protected,
         allowed_roots: &roots,
+        build_folders: &[],
         bidding: Bidding::User,
         acknowledged: &CautionKind::ALL,
         installs: &NO_INSTALL_AREAS,
-        developer_platform: None,
+        platform: None,
+        cancel: None,
+        glance: None,
     };
     let fingerprint = safety::observe(&dir).unwrap();
     let candidate = CleanupCandidate {
@@ -1360,6 +1335,9 @@ fn real_second_volume_a_whole_folder_is_refused_and_nothing_is_lost() {
         group: vec![],
         fingerprint,
         assessment: Default::default(),
+        details: Default::default(),
+        within: None,
+        kept_inside: Vec::new(),
     };
 
     let err = q.hold(&candidate, &ctx, 1).unwrap_err();

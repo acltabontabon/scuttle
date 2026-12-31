@@ -68,9 +68,9 @@ fn due() -> BackgroundState {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_background_check_finds_things_without_ever_opening_a_file() {
+fn a_background_check_finds_things_without_opening_them() {
     // Installers are found from names and dates. Duplicates and screenshots
-    // need file contents, and a background check does not read any.
+    // need file contents, and a background check does not read those.
     let world = old_installers();
     let state = state_for(&world);
     ready(&state, &world);
@@ -143,6 +143,50 @@ fn a_background_check_moves_and_deletes_nothing() {
         .held_quarantine()
         .expect("drawer should be readable");
     assert!(drawer.is_empty(), "a check must never put anything away");
+}
+
+#[test]
+fn what_a_background_check_found_passes_the_same_gate_as_anything_else() {
+    // Results nobody was there to look at are still only as good as what is on
+    // disk when somebody acts on them.
+    let world = developer_project();
+    // A key among old build output, and a source file saved since.
+    world.file("code/thing/target/debug/deps/personal.kdbx", 400, 4096);
+    world.file("code/other/target/notes.txt", 400, 20 * MB);
+    let state = state_for(&world);
+    ready(&state, &world);
+    let before = listing(&world);
+    let found = state.run_glance(60).expect("a check").candidates;
+    let build = found
+        .iter()
+        .find(|c| c.path.starts_with(world.path("code/thing/target")))
+        .expect("the build is noticed");
+
+    let ids: Vec<String> = found.iter().map(|c| c.id.clone()).collect();
+    for request in [sweep(None), chosen(&ids)] {
+        let done = moved(&state, request);
+        assert!(
+            done.held.iter().all(|r| r.original_path != build.path),
+            "a vault went with the build around it: {:#?}",
+            done.held
+        );
+        for record in &done.held {
+            state.quarantine().unwrap().restore(&record.id, 0).unwrap();
+        }
+    }
+    assert_eq!(before, listing(&world));
+
+    // Without the vault it may go, on the strength of the same check.
+    std::fs::remove_file(world.path("code/thing/target/debug/deps/personal.kdbx")).unwrap();
+    let found = state.run_glance(60).expect("a check").candidates;
+    assert!(found
+        .iter()
+        .any(|c| c.path == world.path("code/thing/target")));
+    let done = moved(&state, sweep(None));
+    assert_eq!(done.held.len(), 1, "{done:#?}");
+    assert_eq!(done.held[0].original_path, world.path("code/thing/target"));
+    assert!(world.path("code/thing/src/main.rs").exists());
+    assert!(world.path("code/other/target/notes.txt").exists());
 }
 
 #[test]
@@ -617,7 +661,7 @@ fn the_periodic_sweep_takes_only_what_has_actually_expired() {
         .expect("expired listing");
     assert!(expired.is_empty(), "nothing has been put away yet");
 
-    let removed = quarantine.sweep_expired(NOW).expect("sweep");
+    let removed = quarantine.sweep_expired(NOW, || Some(())).expect("sweep");
     assert_eq!(removed, 0, "a sweep with nothing to do must do nothing");
 
     // And an item still inside its window is untouched by a sweep.

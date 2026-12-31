@@ -8,14 +8,15 @@
 //! Adding one means implementing [`crate::scanning::Detector`] and adding it
 //! to [`default_set`]. See `docs/writing-a-detector.md`.
 
+pub mod archives;
 pub mod caches;
-pub mod devdebris;
-pub mod developer;
 pub mod duplicates;
 pub mod ghosts;
 pub mod heavy;
 pub mod installers;
+pub mod known_places;
 pub mod screenshots;
+pub mod workshop;
 
 #[cfg(test)]
 pub mod test_support;
@@ -27,13 +28,15 @@ pub fn default_set(options: &ScanOptions) -> Vec<Box<dyn Detector>> {
     let mut set: Vec<Box<dyn Detector>> = vec![
         Box::new(ghosts::GhostDetector::new()),
         Box::new(installers::InstallerDetector::new()),
+        Box::new(archives::UnpackedArchiveDetector::new()),
         Box::new(screenshots::ScreenshotDetector::new()),
         Box::new(duplicates::DuplicateDetector::new()),
         Box::new(caches::CacheDetector::new()),
         Box::new(heavy::HeavyStrayDetector::new()),
+        Box::new(known_places::KnownPlacesDetector::new()),
     ];
     if options.include_developer_debris {
-        set.push(Box::new(devdebris::DeveloperDebrisDetector::new()));
+        set.push(Box::new(workshop::WorkshopDetector::new()));
     }
     set
 }
@@ -41,22 +44,24 @@ pub fn default_set(options: &ScanOptions) -> Vec<Box<dyn Detector>> {
 /// The detectors a background check runs: everything that works from names,
 /// sizes, dates and what the platform already publishes.
 ///
-/// `duplicates` and `screenshots` read file contents and are left out here.
-/// Developer detection uses a preliminary variant that reads neither build
-/// markers nor Git metadata (see `docs/privacy.md`). That keeps checks cheap
-/// enough to run unattended, and
-/// also what makes it incomplete: a background check cannot find duplicates or
-/// near-identical screenshots, and the interface says so rather than letting
-/// the absence read as "there are none".
+/// `duplicates`, `screenshots` and `archives` read file contents and are left
+/// out here.
+/// Project detection runs on one thread and reads the small files that say what
+/// a project is (manifests, lockfiles, Git's index); see `docs/privacy.md`.
+/// That keeps checks cheap enough to run unattended, and is also what makes
+/// them incomplete: a background check cannot find duplicates, near-identical
+/// screenshots or archives already unpacked, and the interface says so rather
+/// than letting the absence read as "there are none".
 pub fn glance_set(options: &ScanOptions) -> Vec<Box<dyn Detector>> {
     let mut set: Vec<Box<dyn Detector>> = vec![
         Box::new(ghosts::GhostDetector::new()),
         Box::new(installers::InstallerDetector::new()),
         Box::new(caches::CacheDetector::new()),
         Box::new(heavy::HeavyStrayDetector::new()),
+        Box::new(known_places::KnownPlacesDetector::unhurried()),
     ];
     if options.include_developer_debris {
-        set.push(Box::new(devdebris::DeveloperDebrisDetector::preliminary()));
+        set.push(Box::new(workshop::WorkshopDetector::unhurried()));
     }
     set
 }
@@ -66,13 +71,10 @@ mod set_tests {
     use super::*;
 
     #[test]
-    fn a_background_check_never_reads_a_file() {
-        // The full developer verifier is replaced with metadata-only discovery.
-        // The two other detectors that open files must not be in
-        // the unattended set. Naming them here means adding a third
-        // content-reading detector without thinking about this list will
-        // leave the test passing for the wrong reason — so the assertion is
-        // on the whole membership, not on an absence.
+    fn a_background_check_opens_nobodys_own_files() {
+        // The detectors that do must not be in the unattended set. The
+        // assertion is on the whole membership, so that adding another
+        // without thinking about this list fails here.
         let options = ScanOptions {
             include_developer_debris: true,
             ..Default::default()
@@ -85,7 +87,8 @@ mod set_tests {
                 "installers",
                 "caches",
                 "heavy",
-                "developer_debris"
+                "known_places",
+                "workshop"
             ]
         );
     }
@@ -94,8 +97,9 @@ mod set_tests {
     fn a_rummage_still_does_everything() {
         let options = ScanOptions::default();
         let ids: Vec<&str> = default_set(&options).iter().map(|d| d.id()).collect();
-        assert!(ids.contains(&"duplicates"));
-        assert!(ids.contains(&"screenshots"));
+        for id in ["duplicates", "screenshots", "archives"] {
+            assert!(ids.contains(&id), "{id}");
+        }
     }
 }
 

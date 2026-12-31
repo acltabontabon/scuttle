@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ScuttleError;
 use crate::evidence::{Evidence, EvidenceKind};
+use crate::kept::Kept;
 use crate::model::{
-    Category, CleanupCandidate, Confidence, GroupMember, RecommendedAction, Risk, StateFingerprint,
-    TargetKind,
+    Category, CleanupCandidate, Confidence, Details, GroupMember, RecommendedAction, Risk,
+    StateFingerprint, TargetKind,
 };
 use crate::scanning::{IgnoreKind, IgnoreSet, ScanOptions, ScanSummary};
 pub use entries::{journal, JournalEntry, SnapshotEntry, SnapshotInfo, SnapshotState};
@@ -35,8 +36,13 @@ pub struct Settings {
     /// has an interface. Two overlapping mechanisms would mean two places to
     /// look when Scuttle does not do what you expected.
     pub scan_roots: Vec<PathBuf>,
-    pub include_developer_debris: bool,
-    /// Empty selects common workspace locations.
+    /// More folders to look in, on top of those.
+    pub added_roots: Vec<PathBuf>,
+    /// Look at projects, and at what the tools used on them keep. On unless
+    /// somebody turns it off. (Up to 0.2 this was `include_developer_debris`,
+    /// which was off unless somebody turned it on.)
+    pub look_in_projects: bool,
+    /// Empty selects the folders [`crate::scanning::roots::common`] finds.
     pub developer_roots: Vec<PathBuf>,
     pub developer_stale_days: u32,
     pub dependency_caches: crate::dependency_cache::Preferences,
@@ -80,6 +86,19 @@ pub struct Settings {
     pub personality: Personality,
 }
 
+impl Settings {
+    /// Every folder somebody chose to have looked at.
+    pub fn folders(&self) -> impl Iterator<Item = &PathBuf> {
+        let ordinary = self.scan_roots.iter().chain(&self.added_roots);
+        ordinary.chain(&self.developer_roots)
+    }
+
+    pub fn folders_mut(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        let ordinary = self.scan_roots.iter_mut().chain(&mut self.added_roots);
+        ordinary.chain(&mut self.developer_roots)
+    }
+}
+
 /// See [`Settings::personality`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,7 +112,8 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             scan_roots: Vec::new(),
-            include_developer_debris: false,
+            added_roots: Vec::new(),
+            look_in_projects: true,
             developer_roots: Vec::new(),
             developer_stale_days: 14,
             dependency_caches: Default::default(),
@@ -157,6 +177,9 @@ pub enum QuarantineStatus {
     Moving,
     /// A restore is in progress, or was interrupted.
     Restoring,
+    /// Being removed for good, or only partly removed because something in it
+    /// would not go. What is left is no longer worth putting back.
+    Removing,
     /// A move that put nothing in the drawer.
     Abandoned,
 }
@@ -169,6 +192,7 @@ impl QuarantineStatus {
             QuarantineStatus::Removed => "removed",
             QuarantineStatus::Moving => "moving",
             QuarantineStatus::Restoring => "restoring",
+            QuarantineStatus::Removing => "removing",
             QuarantineStatus::Abandoned => "abandoned",
         }
     }
@@ -178,6 +202,7 @@ impl QuarantineStatus {
             "removed" => QuarantineStatus::Removed,
             "moving" => QuarantineStatus::Moving,
             "restoring" => QuarantineStatus::Restoring,
+            "removing" => QuarantineStatus::Removing,
             "abandoned" => QuarantineStatus::Abandoned,
             _ => QuarantineStatus::Held,
         }
@@ -194,6 +219,9 @@ pub enum RecordMode {
     /// The reviewed files of a shared folder (a cache root). The folder itself
     /// never moved; the record holds exactly the files listed for it.
     Contents,
+    /// Pieces of a folder that itself stayed: files, and folders that went as
+    /// a whole. The record holds exactly the pieces listed for it.
+    Parts,
 }
 
 impl RecordMode {
@@ -201,11 +229,13 @@ impl RecordMode {
         match self {
             RecordMode::Whole => "whole",
             RecordMode::Contents => "contents",
+            RecordMode::Parts => "parts",
         }
     }
     fn parse(s: &str) -> RecordMode {
         match s {
             "contents" => RecordMode::Contents,
+            "parts" => RecordMode::Parts,
             _ => RecordMode::Whole,
         }
     }
@@ -243,6 +273,9 @@ pub struct QuarantineRecord {
     /// anything moved after a caution was acknowledged.
     #[serde(default = "yes")]
     pub keep: bool,
+    /// Whose it was and what it is, for things Scuttle recognised.
+    #[serde(default)]
+    pub details: Details,
 }
 
 fn yes() -> bool {
@@ -253,13 +286,26 @@ fn one() -> u64 {
     1
 }
 
+/// Is this the database itself being unreadable, rather than, say, locked or
+/// on a full disk?
+fn is_damage(error: &ScuttleError) -> bool {
+    matches!(
+        error,
+        ScuttleError::Storage(rusqlite::Error::SqliteFailure(failure, _))
+            if matches!(
+                failure.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            )
+    )
+}
+
 /// Who asked for a scan, and therefore how much it was allowed to do.
 ///
-/// A [`ScanKind::Glance`] never opens a file: it runs the detectors that work
-/// from names, sizes and dates, and leaves duplicate hashing and screenshot
-/// decoding to a rummage the user started. That makes it cheap enough to run
-/// unattended, and it also makes it incomplete — which is why this is stored
-/// rather than inferred.
+/// A [`ScanKind::Glance`] never opens anything of a person's own: it works from
+/// names, sizes and dates and from what tools wrote about their projects, and
+/// leaves comparing copies, screenshots and archives to a rummage somebody
+/// started. That makes it cheap enough to run unattended, and it also makes it
+/// incomplete — which is why this is stored rather than inferred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanKind {
@@ -306,6 +352,10 @@ pub struct ScanRecord {
     /// back, so the findings screen reported a clean sweep every time even
     /// when half a home folder had been refused.
     pub hiccups: crate::scanning::HiccupSummary,
+    /// Folders outside `roots` that projects inside them build into.
+    pub build_folders: Vec<PathBuf>,
+    /// What could not be looked at, in words for a person.
+    pub incomplete: Vec<String>,
 }
 
 /// Something the user did, kept so the app can say what happened.
@@ -351,7 +401,7 @@ impl Store {
         let result = conn.execute(
             "INSERT INTO organization_documents(kind,id,payload,updated_unix) VALUES(?1,?2,?3,?4)
              ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload,updated_unix=excluded.updated_unix",
-            params![kind, id, raw, chrono::Utc::now().timestamp()],
+            params![kind, id, raw, crate::clock::now_unix()],
         );
         let reset = conn.execute_batch("PRAGMA synchronous = NORMAL");
         result?;
@@ -391,6 +441,53 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Open the database, or, when it is damaged, put it aside and begin a
+    /// new one. The damaged file stays where it can be found. Returns where
+    /// that is.
+    pub fn open_or_start_over(path: &Path) -> Result<(Store, Option<PathBuf>)> {
+        let error = match Store::open(path).and_then(|store| {
+            store.check()?;
+            Ok(store)
+        }) {
+            Ok(store) => return Ok((store, None)),
+            Err(error) if is_damage(&error) => error,
+            Err(error) => return Err(error),
+        };
+        let mut attempt = crate::clock::now_unix();
+        let beside = |attempt: i64| path.with_file_name(format!("scuttle-damaged-{attempt}.db"));
+        while beside(attempt).exists() {
+            attempt += 1;
+        }
+        let aside = beside(attempt);
+        for ending in ["", "-wal", "-shm"] {
+            let of = |file: &Path| {
+                let mut name = file.as_os_str().to_owned();
+                name.push(ending);
+                PathBuf::from(name)
+            };
+            match std::fs::rename(of(path), of(&aside)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        tracing::error!(%error, aside = %aside.display(), "the database was damaged; starting a new one");
+        Ok((Store::open(path)?, Some(aside)))
+    }
+
+    /// Is every page of it readable? Takes about a millisecond per megabyte.
+    fn check(&self) -> Result<()> {
+        let conn = self.lock();
+        let answer: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        if answer == "ok" {
+            return Ok(());
+        }
+        Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            Some(answer),
+        )
+        .into())
     }
 
     pub fn in_memory() -> Result<Store> {
@@ -440,12 +537,31 @@ impl Store {
         Ok(())
     }
 
+    /// Remember where a scan ended up looking, which can be further than the
+    /// folders it was given; see `ScanContext::note_outlying`.
+    pub fn widen_scan(
+        &self,
+        scan_id: &str,
+        roots: &[PathBuf],
+        build_folders: &[PathBuf],
+    ) -> Result<()> {
+        self.lock().execute(
+            "UPDATE scan_runs SET roots = ?2, build_folders = ?3 WHERE id = ?1",
+            params![
+                scan_id,
+                serde_json::to_string(roots)?,
+                serde_json::to_string(build_folders)?
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn finish_scan(&self, summary: &ScanSummary, finished_unix: i64) -> Result<()> {
         let conn = self.lock();
         conn.execute(
             "UPDATE scan_runs SET finished_unix = ?2, files_seen = ?3, bytes_seen = ?4,
                 candidates_found = ?5, reclaimable_bytes = ?6, duration_ms = ?7,
-                cancelled = ?8, hiccups = ?9
+                cancelled = ?8, hiccups = ?9, incomplete = ?10
              WHERE id = ?1",
             params![
                 summary.scan_id,
@@ -457,6 +573,7 @@ impl Store {
                 summary.duration_ms,
                 summary.cancelled as i32,
                 serde_json::to_string(&summary.hiccups)?,
+                serde_json::to_string(&summary.incomplete)?,
             ],
         )?;
         Ok(())
@@ -469,7 +586,7 @@ impl Store {
             .query_row(
                 "SELECT id, started_unix, finished_unix, roots, files_seen, bytes_seen,
                         candidates_found, reclaimable_bytes, duration_ms, cancelled, hiccups,
-                        kind
+                        kind, build_folders, incomplete
                  FROM scan_runs WHERE finished_unix IS NOT NULL
                  ORDER BY started_unix DESC, rowid DESC LIMIT 1",
                 [],
@@ -489,6 +606,10 @@ impl Store {
                         hiccups: row
                             .get::<_, Option<String>>(10)?
                             .and_then(|raw| serde_json::from_str(&raw).ok())
+                            .unwrap_or_default(),
+                        build_folders: serde_json::from_str(&row.get::<_, String>(12)?)
+                            .unwrap_or_default(),
+                        incomplete: serde_json::from_str(&row.get::<_, String>(13)?)
                             .unwrap_or_default(),
                     })
                 },
@@ -519,8 +640,8 @@ impl Store {
                 "INSERT OR REPLACE INTO findings (id, scan_id, detector, category, target_kind,
                     path, display_name, associated_app, size, confidence, risk,
                     recommended_action, remark, modified_unix, accessed_unix, created_unix,
-                    fingerprint, group_members)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+                    fingerprint, group_members, details)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
                 params![
                     candidate.id,
                     scan_id,
@@ -540,6 +661,7 @@ impl Store {
                     candidate.created_unix,
                     serde_json::to_string(&candidate.fingerprint)?,
                     serde_json::to_string(&candidate.group)?,
+                    serde_json::to_string(&candidate.details)?,
                 ],
             )?;
             for (position, evidence) in candidate.evidence.iter().enumerate() {
@@ -563,23 +685,44 @@ impl Store {
         Ok(())
     }
 
+    /// What a scan found and is still there to decide about.
     pub fn candidates_for_scan(&self, scan_id: &str) -> Result<Vec<CleanupCandidate>> {
         let conn = self.lock();
         let mut statement = conn.prepare(
             "SELECT id, detector, category, target_kind, path, display_name, associated_app,
                     size, confidence, risk, recommended_action, remark, modified_unix,
-                    accessed_unix, created_unix, fingerprint, group_members
-             FROM findings WHERE scan_id = ?1 ORDER BY size DESC",
+                    accessed_unix, created_unix, fingerprint, group_members, details
+             FROM findings WHERE scan_id = ?1 AND went_with IS NULL ORDER BY size DESC",
         )?;
         let rows = statement.query_map(params![scan_id], row_to_candidate)?;
+        let kept = read_kept(&conn)?;
         let mut out = Vec::new();
         for row in rows {
-            let mut candidate = row?;
+            // One entry that makes no sense is no reason to withhold the rest.
+            let mut candidate = match row {
+                Ok(candidate) => candidate,
+                Err(error) => {
+                    tracing::warn!(%error, "a finding could not be read back");
+                    continue;
+                }
+            };
             candidate.evidence = read_evidence(&conn, &candidate.id)?;
-            crate::safety::assess::settle(&mut candidate, chrono::Utc::now().timestamp());
+            crate::kept::mark(&mut candidate, &kept);
+            crate::safety::assess::settle(&mut candidate, crate::clock::now_unix());
             out.push(candidate);
         }
         Ok(out)
+    }
+
+    /// How many findings of a scan are still kept, readable or not.
+    pub fn findings_kept(&self, scan_id: &str) -> Result<usize> {
+        let conn = self.lock();
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM findings WHERE scan_id = ?1 AND went_with IS NULL",
+            params![scan_id],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as usize)
     }
 
     pub fn candidate(&self, id: &str) -> Result<CleanupCandidate> {
@@ -588,16 +731,29 @@ impl Store {
             .query_row(
                 "SELECT id, detector, category, target_kind, path, display_name, associated_app,
                         size, confidence, risk, recommended_action, remark, modified_unix,
-                        accessed_unix, created_unix, fingerprint, group_members
-                 FROM findings WHERE id = ?1",
+                        accessed_unix, created_unix, fingerprint, group_members, details
+                 FROM findings WHERE id = ?1 AND went_with IS NULL",
                 params![id],
                 row_to_candidate,
             )
             .optional()?
             .ok_or_else(|| ScuttleError::not_found("That finding"))?;
         candidate.evidence = read_evidence(&conn, id)?;
-        crate::safety::assess::settle(&mut candidate, chrono::Utc::now().timestamp());
+        crate::kept::mark(&mut candidate, &read_kept(&conn)?);
+        crate::safety::assess::settle(&mut candidate, crate::clock::now_unix());
         Ok(candidate)
+    }
+
+    /// The scan a finding came from.
+    pub fn scan_of(&self, id: &str) -> Result<String> {
+        self.lock()
+            .query_row(
+                "SELECT scan_id FROM findings WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| ScuttleError::not_found("That finding"))
     }
 
     /// Forget a finding entirely, so a "keep" decision does not leave it
@@ -605,6 +761,81 @@ impl Store {
     pub fn forget_candidate(&self, id: &str) -> Result<()> {
         let conn = self.lock();
         conn.execute("DELETE FROM findings WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Take a finding off the list for as long as what it is about is in the
+    /// Drawer, under this record.
+    pub fn set_aside(&self, id: &str, record_id: &str) -> Result<()> {
+        self.lock().execute(
+            "UPDATE findings SET went_with = ?2 WHERE id = ?1",
+            params![id, record_id],
+        )?;
+        Ok(())
+    }
+
+    /// Something was put back: list what went with it again. A finding about
+    /// several things comes back when the last of them does.
+    pub fn list_again(&self, record: &QuarantineRecord) -> Result<Vec<String>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "UPDATE findings SET went_with = NULL
+             WHERE went_with IS NOT NULL AND (went_with = ?1 OR id = ?2)
+               AND NOT EXISTS (SELECT 1 FROM quarantine_items other
+                               WHERE other.finding_id = findings.id
+                                 AND other.status != 'restored')
+             RETURNING id",
+        )?;
+        let back = statement.query_map(params![record.id, record.finding_id], |row| row.get(0))?;
+        Ok(back.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // ---- decisions -----------------------------------------------------
+
+    /// Remember that somebody wants to keep this.
+    pub fn keep(&self, kept: &Kept) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT OR REPLACE INTO kept_findings
+                (key, path, display_name, reasons, size, kept_unix)
+             VALUES (?1,?2,?3,?4,?5,?6)",
+            params![
+                kept.key,
+                path_to_text(&kept.path),
+                kept.display_name,
+                serde_json::to_string(&kept.why)?,
+                kept.size,
+                kept.kept_unix,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Everything somebody chose to keep, most recent first.
+    pub fn kept(&self) -> Result<Vec<Kept>> {
+        read_kept(&self.lock())
+    }
+
+    /// Take everything somebody has decided about out of the results: what is
+    /// to be left alone, what would take that along, and what they kept.
+    pub fn forget_decided(&self, scan_id: &str) -> Result<()> {
+        let decided = self.ignore_set()?;
+        for candidate in self.candidates_for_scan(scan_id)? {
+            let moving = candidate.moving_paths();
+            let key = crate::kept::key_of(&candidate);
+            if decided.covers(
+                &candidate.path,
+                candidate.associated_app.as_deref(),
+                candidate.category,
+            ) || decided.reaches_into(&moving)
+                || decided
+                    .kept
+                    .iter()
+                    .any(|kept| kept.key == key || kept.covers(&moving))
+            {
+                self.forget_candidate(&candidate.id)?;
+            }
+        }
         Ok(())
     }
 
@@ -650,6 +881,7 @@ impl Store {
             IgnoreKind::Path => "DELETE FROM ignored_paths WHERE path = ?1",
             IgnoreKind::App => "DELETE FROM ignored_apps WHERE name = ?1",
             IgnoreKind::Category => "DELETE FROM ignored_categories WHERE category = ?1",
+            IgnoreKind::Kept => "DELETE FROM kept_findings WHERE key = ?1",
         };
         conn.execute(sql, params![value])?;
         Ok(())
@@ -658,7 +890,8 @@ impl Store {
     pub fn clear_ignores(&self) -> Result<()> {
         let conn = self.lock();
         conn.execute_batch(
-            "DELETE FROM ignored_paths; DELETE FROM ignored_apps; DELETE FROM ignored_categories;",
+            "DELETE FROM ignored_paths; DELETE FROM ignored_apps;
+             DELETE FROM ignored_categories; DELETE FROM kept_findings;",
         )?;
         Ok(())
     }
@@ -680,6 +913,7 @@ impl Store {
                 .iter()
                 .filter_map(|s| Category::from_slug(s))
                 .collect(),
+            kept: read_kept(&conn)?,
         })
     }
 
@@ -690,8 +924,9 @@ impl Store {
         conn.execute(
             "INSERT INTO quarantine_items (id, finding_id, original_path, stored_path,
                 display_name, category, size, content_hash, evidence, quarantined_unix,
-                expires_unix, status, resolved_unix, mode, item_count, attention, keep)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                expires_unix, status, resolved_unix, mode, item_count, attention, keep,
+                details)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
             params![
                 record.id,
                 record.finding_id,
@@ -710,6 +945,7 @@ impl Store {
                 record.item_count,
                 record.attention as i32,
                 record.keep as i32,
+                serde_json::to_string(&record.details)?,
             ],
         )?;
         Ok(())
@@ -720,7 +956,7 @@ impl Store {
         conn.query_row(
             "SELECT id, finding_id, original_path, stored_path, display_name, category, size,
                     content_hash, evidence, quarantined_unix, expires_unix, status, resolved_unix,
-                    mode, item_count, attention, keep
+                    mode, item_count, attention, keep, details
              FROM quarantine_items WHERE id = ?1",
             params![id],
             row_to_quarantine,
@@ -735,8 +971,9 @@ impl Store {
         let mut statement = conn.prepare(
             "SELECT id, finding_id, original_path, stored_path, display_name, category, size,
                     content_hash, evidence, quarantined_unix, expires_unix, status, resolved_unix,
-                    mode, item_count, attention, keep
-             FROM quarantine_items WHERE status = 'held' ORDER BY quarantined_unix DESC",
+                    mode, item_count, attention, keep, details
+             FROM quarantine_items WHERE status IN ('held', 'removing')
+             ORDER BY quarantined_unix DESC",
         )?;
         let rows = statement.query_map([], row_to_quarantine)?;
         let mut out = Vec::new();
@@ -749,6 +986,25 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// Drawers on drives other than the one Scuttle lives on.
+    pub fn drawers(&self) -> Result<Vec<PathBuf>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare_cached("SELECT path FROM drawers ORDER BY path")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows
+            .filter_map(std::result::Result::ok)
+            .map(PathBuf::from)
+            .collect())
+    }
+
+    pub fn remember_drawer(&self, path: &Path, now_unix: i64) -> Result<()> {
+        self.lock().execute(
+            "INSERT OR IGNORE INTO drawers (path, created_unix) VALUES (?1, ?2)",
+            params![path_to_text(path), now_unix],
+        )?;
+        Ok(())
     }
 
     /// Flag a record for a person's attention, or clear the flag.
@@ -766,9 +1022,10 @@ impl Store {
         let mut statement = conn.prepare(
             "SELECT id, finding_id, original_path, stored_path, display_name, category, size,
                     content_hash, evidence, quarantined_unix, expires_unix, status, resolved_unix,
-                    mode, item_count, attention, keep
+                    mode, item_count, attention, keep, details
              FROM quarantine_items
-             WHERE status = 'held' AND attention = 0 AND keep = 0 AND expires_unix <= ?1",
+             WHERE status IN ('held', 'removing')
+               AND attention = 0 AND keep = 0 AND expires_unix <= ?1",
         )?;
         let rows = statement.query_map(params![now_unix], row_to_quarantine)?;
         Ok(rows.filter_map(std::result::Result::ok).collect())
@@ -806,6 +1063,16 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// Space given back by removing things for good, since the beginning.
+    pub fn released_bytes(&self) -> Result<u64> {
+        let conn = self.lock();
+        Ok(conn.query_row(
+            "SELECT COALESCE(SUM(size), 0) FROM cleanup_history WHERE action = 'remove'",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn history(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
@@ -983,11 +1250,32 @@ fn row_to_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<CleanupCandidat
         evidence: Vec::new(),
         // Filled in once the evidence is read, by `assess::settle`.
         assessment: Default::default(),
+        details: serde_json::from_str(&row.get::<_, String>(17)?).unwrap_or_default(),
+        within: None,
+        kept_inside: Vec::new(),
     })
 }
 
+fn read_kept(conn: &Connection) -> Result<Vec<Kept>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT key, path, display_name, reasons, size, kept_unix
+         FROM kept_findings ORDER BY kept_unix DESC, display_name",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(Kept {
+            key: row.get(0)?,
+            path: PathBuf::from(row.get::<_, String>(1)?),
+            display_name: row.get(2)?,
+            why: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
+            size: row.get(4)?,
+            kept_unix: row.get(5)?,
+        })
+    })?;
+    Ok(rows.filter_map(std::result::Result::ok).collect())
+}
+
 fn read_evidence(conn: &Connection, finding_id: &str) -> Result<Vec<Evidence>> {
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare_cached(
         "SELECT kind, summary, weight, negative, risk_floor
          FROM finding_evidence WHERE finding_id = ?1 ORDER BY position",
     )?;
@@ -1027,6 +1315,7 @@ pub(crate) fn row_to_quarantine(row: &rusqlite::Row<'_>) -> rusqlite::Result<Qua
         item_count: row.get::<_, i64>(14)?.max(0) as u64,
         attention: row.get::<_, i64>(15)? != 0,
         keep: row.get::<_, i64>(16)? != 0,
+        details: serde_json::from_str(&row.get::<_, String>(17)?).unwrap_or_default(),
     })
 }
 
@@ -1041,11 +1330,13 @@ fn target_kind_str(kind: TargetKind) -> &'static str {
     match kind {
         TargetKind::File => "file",
         TargetKind::Directory => "directory",
+        TargetKind::Set => "set",
     }
 }
 fn parse_target_kind(s: &str) -> TargetKind {
     match s {
         "directory" => TargetKind::Directory,
+        "set" => TargetKind::Set,
         _ => TargetKind::File,
     }
 }
@@ -1135,9 +1426,12 @@ mod tests {
                 size: 212_000_000,
                 modified_unix: Some(1_700_000_000),
                 is_dir: false,
-                child_count: None,
+                taken_ns: Some(1_700_000_002_000_000_000),
             },
             assessment: Default::default(),
+            details: Default::default(),
+            within: None,
+            kept_inside: Vec::new(),
         }
     }
 
@@ -1239,10 +1533,9 @@ mod tests {
         assert_eq!(store.ignore_set().unwrap().paths.len(), 1);
     }
 
-    #[test]
-    fn a_quarantine_record_keeps_the_evidence_it_was_given() {
-        let store = Store::in_memory().unwrap();
-        let record = QuarantineRecord {
+    /// An installer in the Drawer, for tests to change.
+    fn a_record() -> QuarantineRecord {
+        QuarantineRecord {
             id: "q1".into(),
             finding_id: Some("f1".into()),
             original_path: "/Users/x/Downloads/Chrome.dmg".into(),
@@ -1256,11 +1549,18 @@ mod tests {
             expires_unix: 500 + 14 * 86_400,
             status: QuarantineStatus::Held,
             resolved_unix: None,
-            mode: crate::storage::RecordMode::Whole,
+            mode: RecordMode::Whole,
             item_count: 1,
             attention: false,
             keep: false,
-        };
+            details: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_quarantine_record_keeps_the_evidence_it_was_given() {
+        let store = Store::in_memory().unwrap();
+        let record = a_record();
         store.insert_quarantine(&record).unwrap();
 
         let held = store.held_quarantine().unwrap();
@@ -1289,22 +1589,9 @@ mod tests {
             store
                 .insert_quarantine(&QuarantineRecord {
                     id: id.into(),
-                    finding_id: None,
-                    original_path: "/a".into(),
-                    stored_path: "/b".into(),
-                    display_name: id.into(),
-                    category: Category::Caches,
-                    size: 1,
-                    content_hash: None,
-                    evidence: vec![],
-                    quarantined_unix: 0,
                     expires_unix: expires,
                     status,
-                    resolved_unix: None,
-                    mode: crate::storage::RecordMode::Whole,
-                    item_count: 1,
-                    attention: false,
-                    keep: false,
+                    ..a_record()
                 })
                 .unwrap();
         }
@@ -1318,17 +1605,17 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let defaults = store.settings().unwrap();
         assert_eq!(defaults.quarantine_retention_days, 14);
-        assert!(!defaults.include_developer_debris);
+        assert!(defaults.look_in_projects);
 
         let updated = Settings {
             quarantine_retention_days: 30,
-            include_developer_debris: true,
+            look_in_projects: false,
             ..defaults
         };
         store.save_settings(&updated).unwrap();
         let read = store.settings().unwrap();
         assert_eq!(read.quarantine_retention_days, 30);
-        assert!(read.include_developer_debris);
+        assert!(!read.look_in_projects);
     }
 
     #[test]
@@ -1403,7 +1690,7 @@ mod tests {
         assert_eq!(settings.quarantine_retention_days, 30);
         assert_eq!(settings.appearance, "dark");
         assert_eq!(settings.heavy_threshold, 123);
-        assert!(settings.include_developer_debris);
+        assert!(settings.look_in_projects);
         assert_eq!(settings.reduced_motion, Some(true));
         assert_eq!(
             settings.scan_roots,
@@ -1436,6 +1723,40 @@ mod tests {
         store.forget_candidate("f1").unwrap();
         assert_eq!(store.candidate("f1").unwrap_err().code(), "not_found");
         assert!(store.candidates_for_scan("s1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_finding_set_aside_is_off_the_list_until_all_of_it_is_back() {
+        let store = store_with_scan();
+        let two = [candidate("f1", "/x"), candidate("f2", "/x/inside")];
+        store.save_candidates("s1", &two).unwrap();
+        let record = |id: &str| QuarantineRecord {
+            id: id.into(),
+            finding_id: Some("f1".into()),
+            stored_path: PathBuf::from(format!("/drawer/{id}/x")),
+            ..a_record()
+        };
+        let (first, second) = (record("q1"), record("q2"));
+        for held in [&first, &second] {
+            store.insert_quarantine(held).unwrap();
+            store.set_aside("f1", &held.id).unwrap();
+        }
+        // Went along, without being chosen itself.
+        store.set_aside("f2", "q1").unwrap();
+        assert_eq!(store.findings_kept("s1").unwrap(), 0);
+        assert!(store.candidates_for_scan("s1").unwrap().is_empty());
+        assert_eq!(store.candidate("f1").unwrap_err().code(), "not_found");
+
+        let back = |held: &QuarantineRecord| {
+            store
+                .set_quarantine_status(&held.id, QuarantineStatus::Restored, 5)
+                .unwrap();
+            store.list_again(held).unwrap()
+        };
+        assert_eq!(back(&first), ["f2"], "the rest of it is still away");
+        assert_eq!(back(&second), ["f1"]);
+        assert_eq!(store.findings_kept("s1").unwrap(), 2);
+        assert_eq!(store.list_again(&second).unwrap(), [""; 0]);
     }
 
     #[test]
@@ -1479,6 +1800,7 @@ mod tests {
                     finish_ms: 1,
                     cancelled: false,
                     hiccups: Default::default(),
+                    incomplete: Vec::new(),
                 },
                 200,
             )
@@ -1520,6 +1842,7 @@ mod tests {
                         vanished: 1,
                         loops_avoided: 0,
                     },
+                    incomplete: Vec::new(),
                 },
                 200,
             )

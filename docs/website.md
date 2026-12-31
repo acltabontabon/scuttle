@@ -94,15 +94,16 @@ time. One copy, one place to update.
 driving the real application against an invented home directory: `demo.gif`
 and `demo.mp4` are the same recording, and `findings.png` and `drawer.png`
 are frames of it, so a screenshot cannot drift from the run it came from.
-The refreshed interface previews, `ui-home.jpg` and `ui-findings.jpg`, are captured
-from the real frontend at 1180 × 800 using the design workbench and invented
-fixture data. The site labels them as interface previews. The original recording
-is retained and labelled as showing the previous interface.
+The interface previews, `ui-home.jpg`, `ui-findings.jpg`, `ui-project.jpg`,
+`ui-review.jpg` and `ui-drawer.jpg`, are pictures of the real frontend at
+1180 × 800 points and one and a half times that in pixels, using the design
+workbench (`/preview.html?focus`, light theme) and invented data. The site labels
+them as interface previews. The recording is from an earlier version and is
+labelled as such until somebody runs the script again.
 
-The showcase lets visitors switch between the updated home and findings previews
-and offers the original recording behind a button, so
-nobody downloads a video to read a paragraph. The offer stands under reduced
-motion — nothing plays until it is pressed.
+The showcase lets visitors switch between the previews and offers the recording
+behind a button, so nobody downloads a video to read a paragraph. The offer
+stands under reduced motion — nothing plays until it is pressed.
 
 ## Deploying
 

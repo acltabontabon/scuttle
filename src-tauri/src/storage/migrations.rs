@@ -198,6 +198,34 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (kind, id)
     );
     "#,
+    // 7 — what newer detectors know, what a person chose to keep, and where
+    // things are held on other drives.
+    r#"
+    ALTER TABLE findings ADD COLUMN details TEXT NOT NULL DEFAULT '{}';
+    -- The Drawer's record of what a finding was about, while that is in there.
+    -- Putting it back puts the finding back on the list.
+    ALTER TABLE findings ADD COLUMN went_with TEXT;
+    ALTER TABLE quarantine_items ADD COLUMN details TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE scan_runs ADD COLUMN build_folders TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE scan_runs ADD COLUMN incomplete TEXT NOT NULL DEFAULT '[]';
+
+    -- A "keep" is remembered with what was true when it was made, so the same
+    -- thing is not brought up again until there is something new to say.
+    CREATE TABLE kept_findings (
+        key           TEXT PRIMARY KEY,
+        path          TEXT NOT NULL,
+        display_name  TEXT NOT NULL,
+        reasons       TEXT NOT NULL,
+        size          INTEGER NOT NULL,
+        kept_unix     INTEGER NOT NULL
+    );
+
+    -- Folders on other drives that things from those drives are held in.
+    CREATE TABLE drawers (
+        path          TEXT PRIMARY KEY,
+        created_unix  INTEGER NOT NULL
+    );
+    "#,
 ];
 
 /// Bring a connection up to the current schema.
@@ -297,6 +325,8 @@ mod tests {
             "cleanup_history",
             "settings",
             "background_seen",
+            "kept_findings",
+            "drawers",
         ] {
             let count: u32 = conn
                 .query_row(

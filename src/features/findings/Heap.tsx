@@ -1,10 +1,11 @@
 import { memo, useMemo } from 'react'
 
-import { bytes, scatter } from '@/lib/format'
-import type { Pile } from '@/lib/types'
-import { CATEGORY_BLURB, CATEGORY_HINT, CATEGORY_PLAIN } from '@/visuals/CategoryMeta'
+import { atLeast, bytes, bytesParts, count, scatter } from '@/lib/format'
+import type { CategorySummary } from '@/lib/types'
+import { CATEGORY_PLAIN } from '@/visuals/CategoryMeta'
 import { Glyph } from '@/visuals/Glyph'
-import { Icon } from '@/visuals/Icon'
+
+import { countOf, figure } from './browse'
 
 import styles from './Heap.module.css'
 
@@ -14,67 +15,64 @@ import styles from './Heap.module.css'
  * Logarithmic, so eighteen screenshots look like more than three, a thousand
  * look faintly ridiculous, and nothing ever tries to draw a thousand glyphs.
  */
-function heapSize(count: number): number {
-  return Math.max(2, Math.min(13, Math.round(Math.log2(count + 1)) + 2))
+function heapSize(things: number): number {
+  return Math.max(2, Math.min(11, Math.round(Math.log2(things + 1)) + 2))
 }
 
 interface HeapProps {
-  pile: Pile
+  kind: CategorySummary
   /** Staggers the settling animation across a row of piles. */
   index: number
   /**
-   * How big this pile is against the biggest one on the floor, 0 to 1.
-   *
-   * The heaps used to be identical in size and scattered at random vertical
-   * offsets, which read as a grid that had gone wrong rather than as a
-   * composition. The variation now comes from what the piles actually weigh:
-   * forty-seven gigabytes looks like more than twenty-eight megabytes before
-   * either figure has been read.
+   * How big this pile is against the biggest one on the floor, 0 to 1. Forty
+   * gigabytes looks like more than thirty megabytes before either figure has
+   * been read.
    */
   weight: number
-  onOpen: () => void
+  active: boolean
+  dimmed: boolean
+  onPick: () => void
 }
 
-function HeapImpl({ pile, index, weight, onOpen }: HeapProps) {
-  const sizeLabel = `${pile.bytes_is_lower_bound ? 'at least ' : ''}${bytes(pile.bytes)}`
-  const hint = CATEGORY_HINT[pile.category] ?? CATEGORY_BLURB[pile.category]
+/** One kind of thing, drawn as the heap it is. Pressing it shows only those. */
+function HeapImpl({ kind, index, weight, active, dimmed, onPick }: HeapProps) {
+  const things = countOf(kind.totals)
+  const { bytes: held, at_least } = figure(kind.totals)
+  const { value, unit } = bytesParts(held)
   const objects = useMemo(() => {
-    const total = heapSize(pile.count)
+    const total = heapSize(things)
     return Array.from({ length: total }, (_, i) => {
-      const seed = `${pile.category}:${i}`
+      const seed = `${kind.category}:${i}`
       // Objects spread outward and settle downward, so the heap reads as
       // something poured out rather than a neat stack.
       const spread = 1 - i / total
       return {
         key: seed,
-        x: (scatter(seed, 1) - 0.5) * 86 * (0.45 + spread),
-        y: (scatter(seed, 2) - 0.5) * 22 + i * 1.4,
+        x: (scatter(seed, 1) - 0.5) * 48 * (0.45 + spread),
+        y: (scatter(seed, 2) - 0.5) * 14 + i * 1.1,
         rotate: (scatter(seed, 3) - 0.5) * 44,
-        size: 28 + scatter(seed, 4) * 11,
+        size: 18 + scatter(seed, 4) * 7,
         variant: i,
-        delay: index * 90 + i * 55,
+        delay: index * 60 + i * 40,
       }
     })
-  }, [pile.category, pile.count, index])
+  }, [kind.category, things, index])
 
   // Square-rooted, so the largest pile is emphatic without the smallest
   // becoming a speck. Sizes on a floor are compared by eye, not measured.
-  const scale = 0.82 + Math.sqrt(Math.max(0, Math.min(1, weight))) * 0.42
+  const scale = 0.8 + Math.sqrt(Math.max(0, Math.min(1, weight))) * 0.4
 
   return (
     <button
       className={styles.heap}
       style={{ '--heap-scale': scale.toFixed(3) } as React.CSSProperties}
-      onClick={onOpen}
-      data-actionable={pile.actionable}
-      data-category={pile.category}
-      aria-label={`${pile.title} — ${CATEGORY_PLAIN[pile.category]}. ${pile.count} ${
-        pile.count === 1 ? 'thing' : 'things'
-      }, ${sizeLabel} worth reviewing.`}
+      onClick={onPick}
+      aria-pressed={active}
+      data-dimmed={dimmed || undefined}
+      data-category={kind.category}
+      aria-label={`${kind.title}: ${CATEGORY_PLAIN[kind.category]}. ${count(things, 'thing')}, ${atLeast(held, at_least)}.`}
     >
-      <span className={styles.index} aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-      <span className={styles.openArrow}><Icon name="arrow" size={17} /></span>
-      <div className={styles.objects} aria-hidden="true">
+      <span className={styles.objects} aria-hidden="true">
         <span className={styles.shadow} />
         {objects.map((object) => (
           <span
@@ -82,48 +80,19 @@ function HeapImpl({ pile, index, weight, onOpen }: HeapProps) {
             className={styles.object}
             style={
               {
-                left: '50%',
-                bottom: 12,
                 '--x': `calc(-50% + ${object.x}px)`,
                 '--y': `${-object.y}px`,
                 '--r': `${object.rotate}deg`,
-                transform: `translate(calc(-50% + ${object.x}px), ${-object.y}px) rotate(${object.rotate}deg)`,
                 animationDelay: `${object.delay}ms`,
               } as React.CSSProperties
             }
           >
-            <Glyph category={pile.category} size={object.size} variant={object.variant} />
+            <Glyph category={kind.category} size={object.size} variant={object.variant} />
           </span>
         ))}
-        <span
-          className={styles.dust}
-          style={{ animationDelay: `${index * 90 + objects.length * 55}ms` }}
-        />
-      </div>
-
-      <span className={styles.label}>
-        <span className={styles.name}>{pile.title}</span>
-        <span className={styles.size}>{sizeLabel}</span>
-        <span className={styles.count}>
-          {pile.count} {pile.count === 1 ? 'item' : 'items'}
-          {/*
-            A mark only where there is something to mark. "you decide" sat
-            under almost every pile, which made it wallpaper rather than
-            information; a suggestion is the rarer, more useful state, so
-            that is the one that gets a word.
-          */}
-          {pile.confident_count > 0 && (
-            <>
-              {' · '}
-              <span className={styles.suggested}>
-                <span className={styles.suggestedDot} aria-hidden="true" />
-                {pile.confident_count} suggested
-              </span>
-            </>
-          )}
-        </span>
-        {hint && <span className={styles.hint}>{hint}</span>}
       </span>
+      <span className={styles.name}>{kind.title}</span>
+      <span className={styles.size}>{at_least ? `${value}+ ${unit}` : bytes(held)}</span>
     </button>
   )
 }

@@ -19,7 +19,7 @@ use scuttle_core::commands::{
     AppState, FindingStatus, MovePhase, MoveRequest, MoveSink, MoveSnapshot, Operation,
     PlannedShape, PlannedStatus,
 };
-use scuttle_core::model::Category;
+use scuttle_core::model::{Category, Origin};
 use scuttle_core::platform::caches::{CacheRule, CacheSafety};
 use scuttle_core::platform::PlatformService;
 use scuttle_core::safety::assess::CautionKind;
@@ -77,7 +77,6 @@ fn cache_world(files: usize) -> World {
         safety: CacheSafety::Regenerates,
         owner_process: None,
         developer_only: false,
-        settle_secs: 0,
     });
     world
 }
@@ -265,8 +264,7 @@ fn nothing_else_that_changes_files_can_run_alongside_a_move() {
     refused("scan", state.start_scan(&options).unwrap_err());
     for operation in [
         Operation::Restore,
-        Operation::EmptyDrawer,
-        Operation::RemoveItem,
+        Operation::Remove,
         Operation::Refresh,
         Operation::Decide,
         Operation::Sweep,
@@ -592,6 +590,40 @@ fn a_review_names_exact_paths_and_moves_nothing() {
 }
 
 #[test]
+fn a_large_folder_is_not_called_that_after_the_largest_file_left_it() {
+    let world = nested_world();
+    let (state, options) = state_for(&world);
+    let scan_id = scan(&state, options);
+    let listed = || {
+        let mut now = state.store().candidates_for_scan(&scan_id).unwrap();
+        now.sort_by(|a, b| a.path.cmp(&b.path));
+        let said = now.into_iter().map(|c| (c.path, c.id, c.size, c.remark));
+        said.collect::<Vec<_>>()
+    };
+    let before = listed();
+    let at = |end: &str| {
+        let found = before.iter().find(|(path, ..)| path.ends_with(end));
+        found.expect(end).1.clone()
+    };
+    let (folder, master) = (at("old-renders"), at("master.mov"));
+
+    for picked in [&master, &folder] {
+        state
+            .move_and_wait(select(vec![picked.clone()]))
+            .expect("the move ran");
+        let held = state.store().held_quarantine().unwrap();
+        assert_eq!(held.len(), 1);
+        // Neither the folder without its largest file nor the file without
+        // its folder is what was found.
+        for id in [&folder, &master] {
+            assert!(state.store().candidate(id).is_err());
+        }
+        state.restore(std::slice::from_ref(&held[0].id)).unwrap();
+        assert_eq!(listed(), before);
+    }
+}
+
+#[test]
 fn a_move_needs_its_cautions_acknowledged_and_then_goes_ahead() {
     let world = World::new();
     let draft = world.file("Downloads/chapter-draft.pdf", 1, 20 * MB);
@@ -707,4 +739,50 @@ fn the_app_stays_responsive_during_a_large_move() {
     );
     let report = state.move_status().unwrap().report.unwrap();
     assert_eq!(report.moved_files, 3_001);
+}
+
+// ---- what was found in the same place ------------------------------------------------
+
+/// Everything found in one place is looked at again when one thing there
+/// moves. A library holds many games, and each is somebody else's.
+#[test]
+fn games_of_one_library_are_never_taken_for_each_other() {
+    let world = abandoned_game();
+    for n in 0..4 {
+        let cache = format!("Steam/steamapps/shadercache/4711/fozpipelinesv6/{n}.foz");
+        world.file(&cache, 300, 3 * MB);
+    }
+    let (state, options) = state_for(&world);
+    scan(&state, options);
+    let listed = || -> Vec<(String, String, Origin)> {
+        let scan = state.latest_scan_id().unwrap();
+        let mut all: Vec<_> = state
+            .store()
+            .candidates_for_scan(&scan)
+            .unwrap()
+            .into_iter()
+            .filter_map(|c| Some((c.display_name, c.id, c.details.origin?)))
+            .collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let before = listed();
+    let owners: Vec<&str> = before.iter().map(|(_, _, o)| o.name.as_str()).collect();
+    assert_eq!(
+        owners,
+        ["Cyberpunk 2077", "Old RPG", "Steam"],
+        "{before:#?}"
+    );
+
+    for (name, id, _) in &before {
+        let done = moved(&state, chosen(std::slice::from_ref(id)));
+        assert_eq!(done.held.len(), 1, "{done:#?}");
+        let rest: Vec<_> = before.iter().filter(|b| b.1 != *id).cloned().collect();
+        assert_eq!(listed(), rest, "after {name} went");
+        state.restore(&[done.held[0].id.clone()]).unwrap();
+        assert_eq!(listed(), before, "after {name} came back");
+        // Nor when somebody asks for another look at one of them.
+        state.refresh_findings(std::slice::from_ref(id)).unwrap();
+        assert_eq!(listed(), before, "after another look at {name}");
+    }
 }

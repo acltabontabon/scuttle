@@ -7,7 +7,7 @@
     <title>Scuttle — less clutter, more possibility</title>
     <meta
       name="description"
-      content="A desktop app for macOS and Windows that rummages through the forgotten corners of your computer — old installers, screenshots, duplicates, large files, leftovers from software you removed — shows you why it noticed each one, and never moves anything you have not seen."
+      content="A desktop app for macOS and Windows that finds what is taking up space — old builds inside projects you still work on, caches, leftovers of games and apps you removed, installers, duplicates — shows you why it noticed each one, and never moves anything you have not seen."
     />
     <link rel="canonical" href="https://acltabontabon.com/scuttle/" />
 
@@ -17,7 +17,7 @@
     <meta property="og:title" content="Scuttle — less clutter, more possibility" />
     <meta
       property="og:description"
-      content="Rummage through the forgotten corners of your Mac or PC. See what turned up, and why. See the reasons, choose what moves, and restore it while it is still in the drawer."
+      content="Old builds, caches and leftovers pile up on every Mac and PC. See what turned up and why, choose what goes, and put it back while it is still in the Drawer."
     />
     <meta property="og:image" content="https://acltabontabon.com/scuttle/social.png" />
     <meta property="og:image:alt" content="Scuttle, a small round crab-like creature, sitting on warm paper beside the word Scuttle." />
@@ -73,10 +73,10 @@
           </h1>
 
           <p class="lede reveal">
-            Installers from last spring. Eleven goes at the same screenshot.
-            Folders left behind by software you removed months ago.
-            <strong>Scuttle</strong> rummages through the corners where that
-            collects and shows you what turned up — and why it noticed.
+            Last spring’s builds, in a project you opened this morning.
+            Installers that did their job. Folders of games you removed months
+            ago. <strong>Scuttle</strong> rummages through the corners where
+            that collects and shows you what turned up — and why it noticed.
           </p>
 
           <!-- Filled in by downloads.js. The markup is a real, working link
@@ -137,8 +137,9 @@
               <span class="swap" data-step="2">And sorts what it finds into <em>piles.</em></span>
             </h2>
             <p class="rummage-note">
-              Downloads, Desktop, application support, caches, screenshots,
-              Steam and Epic. A tidy machine comes back saying so.
+              Your projects, caches, Downloads, application support,
+              screenshots and game libraries. A tidy machine comes back saying
+              so.
             </p>
             <p class="counter"><span id="files-seen">0</span> files looked at · <b>nothing touched</b></p>
           </div>
@@ -147,13 +148,13 @@
             <!-- Without scripting, the real findings screen stands in for
                  the animated floor. -->
             <img class="rummage-still" src="./media/ui-findings.jpg" width="1180" height="800" loading="lazy"
-                 alt="Updated Scuttle interface preview: seven illustrated categories, review suggestions, and help with skipped scan locations." />
+                 alt="What turned up in Scuttle: how much could be freed, what is recommended, up for review or protected, and the first project with its builds." />
             <div class="sweep" id="sweep" aria-hidden="true"></div>
             <div class="pile-labels" aria-hidden="true">
-              <span data-pile="0"><b>Installers</b><i>2.1 GB</i></span>
+              <span data-pile="0"><b>Old builds</b><i>18.4 GB</i></span>
               <span data-pile="1"><b>Leftovers</b><i>6.4 GB</i></span>
-              <span data-pile="2"><b>Copies</b><i>812 MB</i></span>
-              <span data-pile="3"><b>Screenshots</b><i>1.3 GB</i></span>
+              <span data-pile="2"><b>Installers</b><i>2.1 GB</i></span>
+              <span data-pile="3"><b>Copies</b><i>812 MB</i></span>
             </div>
           </div>
         </div>
@@ -169,7 +170,7 @@
           <h2 id="review-title">Every find comes with <em>its reasons.</em><br />Every move, with a look first.</h2>
           <p class="section-lede">
             Scuttle keeps three questions apart: how sure it is about what
-            something is, what moving it could disrupt, and whether that's
+            something is, what it costs you if it goes, and whether that's
             yours to decide. Your own files always are.
           </p>
         </header>
@@ -178,22 +179,22 @@
           <figure class="card finding reveal tilt" aria-label="An example finding as Scuttle presents it">
             <div class="card-head">
               <span class="glyph-chip" aria-hidden="true">
-                <svg viewBox="0 0 28 26" width="26" height="24"><path d="M6 21 L6 10 C6 5.4 9.6 2.5 14 2.5 C18.4 2.5 22 5.4 22 10 L22 21 L18.6 18 L15.4 21 L12.2 18 L9 21 Z"/><circle cx="11.2" cy="10.6" r="1.5"/><circle cx="17" cy="10.6" r="1.5"/></svg>
+                <svg viewBox="0 0 28 26" width="26" height="24"><path d="M9.6 7.2 L4 13.4 L9.6 19.8"/><path d="M18.4 7 L24 13.4 L18.4 19.8"/><path d="M15.6 4.4 L12.4 22.4"/></svg>
               </span>
-              <span class="card-name">Old RPG</span>
-              <span class="card-size">6.40 GB</span>
+              <span class="card-name">Output from another Rust version</span>
+              <span class="card-size">11.2 GB</span>
             </div>
-            <p class="card-say">Steam has no installation of Old RPG. 6.40 GB stayed behind, untouched for 142 days.</p>
+            <p class="card-say">You still work on this project. You no longer use the compiler that made this part of it.</p>
             <p class="card-label">Why Scuttle noticed</p>
             <ul class="reasons">
-              <li>Steam has no installation of Old RPG</li>
-              <li>Untouched for 142 days</li>
-              <li>Contents look generated — 91% cache and logs</li>
-              <li class="against">Looks like save data — one file in here</li>
+              <li>Cargo’s own records are inside</li>
+              <li>Another Rust version made these</li>
+              <li>It last built something here 40 days ago</li>
+              <li class="against">You are working on this project</li>
             </ul>
             <div class="dials">
               <span><b>How sure</b><i class="dial" style="--v:.86"></i>High</span>
-              <span><b>Could disrupt</b><i class="dial" style="--v:.55"></i>App data</span>
+              <span><b>If it goes</b><i class="dial" style="--v:.3"></i>Made again</span>
               <span><b>Who decides</b><i class="dial" style="--v:1"></i>You</span>
             </div>
           </figure>
@@ -252,13 +253,14 @@
             <p class="kicker"><span>03</span> It goes in the drawer</p>
             <h2 id="drawer-title">Nothing is deleted. <em>It's put away.</em></h2>
             <p>
-              Picked things move to a holding folder, and Scuttle writes down
-              where each came from. Putting one back is one button — into the
-              folder it left, recreated if it's gone, beside anything newer
-              rather than over it.
+              Picked things move to a holding folder on the same drive, so 50 GB
+              takes a moment, and Scuttle writes down where each came from.
+              Putting one back is one button — into the folder it left,
+              recreated if it's gone, beside anything newer rather than over
+              it.
             </p>
             <p class="quiet">
-              Caches and re-downloadable installers let themselves go after the
+              What can be built or downloaded again lets itself go after the
               days you choose. Everything else stays until you say.
             </p>
           </div>
@@ -337,24 +339,27 @@
       ================================================================== -->
       <section class="showcase" id="showcase" aria-labelledby="showcase-title">
         <h2 class="showcase-title reveal" id="showcase-title">A little space.<br /><em>A clearer view.</em></h2>
-        <p class="showcase-lede reveal">Start with one clear action. Browse illustrated categories, search for a file,
-          or sort by size. The drawer keeps a way back while your files are still there.</p>
+        <p class="showcase-lede reveal">One button to look around. Everything grouped by the project, game or app it belongs to,
+          with a reason and a price. The Drawer keeps a way back until you say otherwise.</p>
         <div class="preview-switch" role="group" aria-label="Interface preview">
-          <button type="button" data-preview="findings" aria-pressed="true" disabled>What turned up</button>
           <button type="button" data-preview="home" aria-pressed="false" disabled>Where it begins</button>
+          <button type="button" data-preview="findings" aria-pressed="true" disabled>What turned up</button>
+          <button type="button" data-preview="project" aria-pressed="false" disabled>And why</button>
+          <button type="button" data-preview="review" aria-pressed="false" disabled>Before anything moves</button>
+          <button type="button" data-preview="drawer" aria-pressed="false" disabled>The way back</button>
         </div>
         <div class="window3d" id="window3d">
           <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
           <figure class="window-body" id="hero-figure">
             <img id="hero-media" src="./media/ui-findings.jpg" width="1180" height="800" loading="lazy"
-                 alt="Updated interface preview with sample findings: illustrated categories, clear review actions, and help with skipped places." />
+                 alt="What turned up: how much could be freed, what is recommended, up for review or protected, and the first project with its builds." />
             <button type="button" class="play" id="hero-play" hidden>
               <span class="play-icon" aria-hidden="true"></span>
               <span id="hero-play-label">Play recorded walkthrough</span>
             </button>
           </figure>
         </div>
-        <p class="frame-caption" id="hero-caption">Updated interface preview with sample data. The recorded walkthrough shows the previous interface.</p>
+        <p class="frame-caption" id="hero-caption">Interface preview with sample data. The recorded walkthrough shows an earlier version.</p>
       </section>
 
       <!-- =================================================================
@@ -381,12 +386,23 @@
           <details class="q reveal">
             <summary>What does it look for?</summary>
             <div><p>
-              Leftovers from software you removed, screenshots nobody looked at
-              again, installers that already did their job, byte-identical
-              copies, caches it can trace to their owner, unusually large
-              files, and build debris if you switch it on. What it can't name
-              goes into a pile called Oddments rather than being dressed up as
-              a conclusion.
+              Old build output and caches in your projects, what coding agents
+              leave around, games and apps you removed, installers that already
+              did their job, archives you unpacked, byte-identical copies,
+              temporary files, and screenshots nobody looked at again. What it
+              can't name goes under Other findings rather than being dressed
+              up as a conclusion. <a href="https://github.com/acltabontabon/scuttle/blob/main/docs/detection.md">The whole list</a> says what counts as proof for each.
+            </p></div>
+          </details>
+          <details class="q reveal">
+            <summary>Is it safe to run on my projects?</summary>
+            <div><p>
+              It reads the small files that say what a project is and runs
+              nothing, not even Git. Source code, anything Git tracks, agent
+              instructions, memories and conversations, credentials and local
+              databases stay where they are. If one of those sits inside a
+              build folder, the whole folder stays. So does a build that is
+              running. You can also switch projects off in Settings.
             </p></div>
           </details>
           <details class="q reveal">
@@ -402,9 +418,10 @@
           <details class="q reveal">
             <summary>Does the drawer free up space?</summary>
             <div><p>
-              Not yet. The drawer is a folder on the same disk, so a held file
-              takes up what it did before. The space comes back when you empty
-              the drawer — and not a moment earlier.
+              Not yet. The drawer is a folder on the same drive, so a held file
+              takes up what it did before. The space comes back when you remove
+              it for good — and not a moment earlier. Scuttle then tells you
+              how much it really was.
             </p></div>
           </details>
           <details class="q reveal">

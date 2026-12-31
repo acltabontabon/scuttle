@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use super::apps::{AppSource, InstalledApp};
 use super::caches::CacheRule;
 use super::games::GameLibrary;
-use super::{InstallAreas, KnownLocation, LocationRole, PlatformService};
+use super::{InstallAreas, KnownLocation, PlatformService, Process, Processes, Surroundings};
 
 #[derive(Clone)]
 pub struct FixedPlatform {
@@ -26,19 +26,25 @@ pub struct FixedPlatform {
     pub apps: Vec<InstalledApp>,
     pub caches: Vec<CacheRule>,
     pub libraries: Vec<GameLibrary>,
-    pub processes: Vec<String>,
+    pub processes: Vec<Process>,
     pub installer_extensions: &'static [&'static str],
     /// More application data roots, beyond the two every fixture home has.
     /// `AppData/Local` for a Windows-shaped fixture, for instance.
     pub extra_data_roots: Vec<PathBuf>,
     /// Folders whose every child is an installed application.
     pub install_containers: Vec<PathBuf>,
+    /// Other built-in drives.
+    pub drives: Vec<PathBuf>,
+    /// Where a scan looks unless Settings says otherwise.
+    pub usual_places: Vec<KnownLocation>,
 }
 
 impl FixedPlatform {
     pub fn new(home: impl Into<PathBuf>) -> FixedPlatform {
+        let home = home.into();
         FixedPlatform {
-            home: home.into(),
+            usual_places: vec![KnownLocation::new("Home", home.clone())],
+            home,
             apps: Vec::new(),
             caches: Vec::new(),
             libraries: Vec::new(),
@@ -48,6 +54,7 @@ impl FixedPlatform {
             installer_extensions: &["dmg", "pkg", "exe", "msi", "msix", "iso"],
             extra_data_roots: Vec::new(),
             install_containers: Vec::new(),
+            drives: Vec::new(),
         }
     }
 
@@ -90,7 +97,16 @@ impl FixedPlatform {
     /// "could not tell", not "nothing is running" — detectors are required to
     /// treat those differently.
     pub fn with_process(mut self, name: &str) -> Self {
-        self.processes.push(name.to_lowercase());
+        self.processes.push(Process::named(name));
+        self
+    }
+
+    /// Add a running process that was started in `rel` (below home).
+    pub fn with_process_in(mut self, name: &str, rel: &str) -> Self {
+        self.processes.push(Process {
+            cwd: Some(self.home.join(rel)),
+            ..Process::named(name)
+        });
         self
     }
 }
@@ -104,12 +120,23 @@ impl PlatformService for FixedPlatform {
         "fixed"
     }
 
+    /// Everything a real computer has, laid out below the fixture's home.
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            logs: Some(self.home.join("Library/Logs")),
+            temporary: Some(self.home.join("tmp")),
+            sessions: Some(self.home.join("tmp/claude-501")),
+            games: self.game_libraries(),
+            ..Surroundings::of(self.home.clone())
+        }
+    }
+
+    fn other_drives(&self) -> Vec<PathBuf> {
+        self.drives.clone()
+    }
+
     fn default_scan_roots(&self) -> Vec<KnownLocation> {
-        vec![KnownLocation {
-            path: self.home.clone(),
-            label: "Home".into(),
-            role: LocationRole::Downloads,
-        }]
+        self.usual_places.clone()
     }
 
     fn screenshot_locations(&self) -> Vec<PathBuf> {
@@ -131,6 +158,12 @@ impl PlatformService for FixedPlatform {
         .collect()
     }
 
+    fn application_managed_roots(&self) -> Vec<PathBuf> {
+        let mut roots = self.application_data_roots();
+        roots.extend(self.game_libraries().iter().flat_map(GameLibrary::folders));
+        roots
+    }
+
     fn install_areas(&self) -> InstallAreas {
         InstallAreas {
             containers: self.install_containers.clone(),
@@ -139,7 +172,13 @@ impl PlatformService for FixedPlatform {
                 .iter()
                 .filter_map(|a| a.install_location.clone())
                 .collect(),
+            libraries: self
+                .game_libraries()
+                .iter()
+                .flat_map(GameLibrary::folders)
+                .collect(),
         }
+        .settled(&self.home)
     }
 
     fn installed_apps(&self) -> Vec<InstalledApp> {
@@ -151,11 +190,12 @@ impl PlatformService for FixedPlatform {
     }
 
     fn game_libraries(&self) -> Vec<GameLibrary> {
-        self.libraries.clone()
+        let libraries = self.libraries.iter().cloned();
+        libraries.map(|l| l.settled(&self.home)).collect()
     }
 
-    fn running_processes(&self) -> Vec<String> {
-        self.processes.clone()
+    fn running_processes(&self) -> Processes {
+        Processes::new(self.processes.clone())
     }
 
     fn reveal(&self, _path: &Path) -> crate::Result<()> {

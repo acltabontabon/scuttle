@@ -2,9 +2,9 @@
 
 <img src="src-tauri/icons/128x128.png" width="88" alt="Scuttle">
 
-# Find what’s out of place.<br>Decide where it belongs.
+# Find what’s in the way.<br>Decide what goes.
 
-**Scuttle helps you make room, gather scattered files, and understand what’s on your computer.**
+**Scuttle finds old builds, caches and leftovers, shows how it knows, and keeps a way back.**
 
 A small desktop companion for macOS and Windows. No account. No cloud scanning. You stay in charge.
 
@@ -16,80 +16,79 @@ A small desktop companion for macOS and Windows. No account. No cloud scanning. 
 
 </div>
 
-<img width="100%" src="docs/media/ui-findings.jpg" alt="Scuttle groups findings into illustrated piles, with clear explanations and choices about what stays.">
+<img width="100%" src="docs/media/ui-findings.jpg" alt="What turned up: how much could be freed, what is recommended, what is up for review, what is protected, and the first project with its builds. Sample data in the design preview.">
 
-## Less clutter. More say.
+## A few weeks of work leave a lot behind
 
-Downloads accumulate. Screenshots scatter. Apps leave things behind. Scuttle
-rummages through the places they collect and brings back a few understandable
-piles—with the evidence you need to decide what happens next.
+Every build, every branch and every coding agent’s worktree leaves output on
+your disk. So do the games you finished, the apps you removed and the installers
+that did their job. Scuttle looks through all of it and brings back a short list,
+grouped by what things belong to, with the evidence you need to decide.
 
-| Give things a home | Make room thoughtfully | Know what you’re looking at |
+| Builds and caches | Leftovers | Your own clutter |
 | --- | --- | --- |
-| Gather loose screenshots into monthly folders and collect installers in one place. Preview every move and undo it from history. | Review old installers, duplicates, caches, and app leftovers. Put them in a recoverable drawer before removal. | See why each file turned up, what moving it could affect, and where your storage went. |
+| Rust, Gradle, Maven, npm, Python, .NET, CMake, Xcode, Unity, Unreal, Godot. Old output inside projects you still work on, too. | Games and apps you removed, downloads that never finished, scratch folders of coding agents. Saves, mods and conversations stay. | Old installers, exact copies, archives you already unpacked, screenshots. Always your call. |
 
-**New in 0.2.0: Give things a home.** Organize screenshots and installers, browse
-a refreshed Findings screen, and inspect developer dependency caches.
-[Explore the release →](https://github.com/acltabontabon/scuttle/releases/tag/v0.2.0)
+[Everything Scuttle recognises, and how →](docs/detection.md)
 
 ## A rummage, not a rush
 
-**1. Look around.** Press **Rummage**. Scuttle checks familiar places such as
-Downloads and Desktop, then groups what it finds into piles.
+**1. Look around.** Press **Rummage**. Scuttle goes through your projects, the
+places software leaves things in, and your game libraries. Nothing moves.
 
-**2. Take a look.** Open a pile. Read why something turned up. Choose what to
-keep, organize, or put in the drawer.
+**2. See why.** Each find is **recommended**, up for **review**, or
+**protected**. It says how Scuttle knows, and what it costs you if it goes:
+another compile, a download, or nothing.
 
-**3. Give it a home—or give yourself time.** Organize files into folders you
-choose. Hold cleanup candidates in the drawer until you’re ready to let them
-go. Nothing moves just because a scan found it.
+**3. Make room.** Clean up what’s recommended in one go, or tick what you want
+gone. A review lists every path before anything moves.
 
-<img width="100%" src="docs/media/demo.gif" alt="Scuttle finds app leftovers, explains why they turned up, moves a reviewed item into the drawer, and restores it to its original location.">
+**4. Change your mind.** Everything waits in the **Drawer**. Put it back with one
+click, or remove it for good to get the space back.
 
-## A place for the things you want to keep
+<img width="100%" src="docs/media/ui-review.jpg" alt="The review before a cleanup: everything that would move, its size, and what it costs later. Sample data in the design preview.">
 
-A screenshot doesn’t have to be old to be out of place. **Organize…** gathers
-loose screenshots and installers from Desktop, Downloads, and Documents without
-taking apart your existing folders.
+## Old builds in projects you’re still working on
 
-- **Screenshots, together.** Group by modification month, or keep everything in
-  one folder. Thumbnails help you recognize what you’re moving.
-- **Installers with a home.** Collect the downloads you want to keep, with their
-  original filenames.
-- **Preview before moving.** Choose the destination and see every before-and-after
-  path. Name collisions get a visible suffix; existing files are never overwritten.
-- **Undo you can find later.** Organization history survives a restart. Undo
-  checks the files again and leaves edited files and occupied original paths alone.
+The project you open every day can hold more stale output than the one you
+forgot. Scuttle reads what the build tool itself wrote down, so it can tell the
+build you use from the one another compiler left beside it:
 
-<img width="760" src="docs/media/organization-review.jpg" alt="Organization review showing screenshot thumbnails, monthly destination folders, and exact paths before confirming a move. Sample files in the design preview.">
+<img width="100%" src="docs/media/ui-project.jpg" alt="One project somebody works on every day: its current debug build is up for review, while output from another Rust version, old incremental caches and a release build from two months ago are recommended. Sample data in the design preview.">
 
-Organizing keeps files on disk. It clears your workspace, not your storage.
-[Explore organization →](docs/organizing.md)
+A folder called `build` proves nothing, and neither does its age. When the
+evidence isn’t there, Scuttle says so and leaves the choice to you. A build
+that’s running, a file Git tracks, or something that looks like your work keeps
+the whole folder where it is.
+
+**Working with coding agents?** Scuttle knows what Claude Code, Codex, Gemini
+CLI, Cursor, OpenCode and Antigravity leave behind. Quiet worktrees are pointed
+out and never removed; only the build output inside can go. Instructions,
+memories, conversations, credentials and uncommitted work are off limits.
 
 ## Cleanup with a way back
 
-Scuttle explains what it noticed: an app that’s gone, a newer installer nearby,
-a cluster of similar screenshots, or a cache that hasn’t changed in months.
-When it doesn’t know, it says so.
+The **Drawer** gives you room to decide. Things are held on the drive they came
+from, so putting away 50 GB takes a moment and no extra space. It doesn’t free
+any yet, either: that happens when you remove them for good, and Scuttle tells
+you how much you got back.
 
-The **Drawer** gives you room to decide. Items stay recoverable, and putting
-something there doesn’t free disk space. Permanent removal is a separate action;
-eligible rebuildable items can expire after the retention window you choose.
-Your personal files stay until you explicitly remove them.
+What can be built or downloaded again may leave the Drawer by itself after the
+days you choose. Your own files stay until you say so.
 
-[How the drawer works →](docs/using-scuttle.md#the-drawer)
+[How the Drawer works →](docs/using-scuttle.md#the-drawer) · [Safety model →](docs/safety.md)
 
-## Useful around a developer’s desk
+## A place for the things you want to keep
 
-Opt in to finding old build output from common development workspaces. Scuttle
-checks project markers, repository state, and relevant running tools before
-suggesting verified Cargo, Next.js, or .NET output.
+Not everything out of place has to go. **Organize…** gathers loose screenshots
+into monthly folders and collects installers in one place. You see every
+before-and-after path first, nothing is overwritten, and Undo still works after
+a restart.
 
-A separate **dependency cache preview** helps you inspect Maven, Gradle, npm,
-pnpm, and Yarn stores, with known project references and reasons entries are
-preserved. This preview is read-only; it does not remove dependencies.
+<img width="760" src="docs/media/organization-review.jpg" alt="Organization review showing screenshot thumbnails, monthly destination folders, and exact paths before confirming a move. Sample files in the design preview.">
 
-[Developer features →](docs/using-scuttle.md#developer-build-output)
+Organizing clears your workspace, not your storage.
+[Explore organization →](docs/organizing.md)
 
 ## Quiet by choice. Local by design.
 
@@ -132,7 +131,7 @@ Windows installers are unsigned. Your OS may show a warning.
 ## Built in the open
 
 Scuttle uses Rust, Tauri, and React. To run the current source, install Rust
-1.89+ and Node 22.12+ (or 24+), then:
+1.97+ and a current Node (22.22.2+, 24.15+ or 26+), then:
 
 ```sh
 git clone https://github.com/acltabontabon/scuttle
@@ -146,6 +145,7 @@ npm run app:dev
 browser design workbench.
 
 [Architecture](docs/architecture.md) · [User guide](docs/using-scuttle.md) ·
+[What it recognises](docs/detection.md) ·
 [Write a detector](docs/writing-a-detector.md) · [Packaging](docs/packaging.md) ·
 [Releasing](docs/releasing.md) · [Website](docs/website.md) · [Why no Docker image?](docs/docker.md)
 

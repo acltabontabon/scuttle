@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: color-mix(in srgb, var(--hollow) 55%, transparent);
+  background: var(--scrim);
   animation: fade var(--normal) var(--ease);
 }
 
@@ -108,7 +108,23 @@
 .shape {
   margin-top: 2px;
   font-size: var(--type-small);
+  line-height: var(--leading-normal);
+  color: var(--ink-soft);
+}
+
+.more {
+  margin-top: 4px;
+  font-size: var(--type-small);
+}
+
+.more summary {
+  width: fit-content;
   color: var(--ink-faint);
+  cursor: pointer;
+}
+
+.more summary:hover {
+  color: var(--ink);
 }
 
 .note {

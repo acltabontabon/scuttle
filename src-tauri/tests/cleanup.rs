@@ -66,11 +66,14 @@ impl Bench {
         ActionContext {
             protected: &self.protected,
             allowed_roots: &self.roots,
+            build_folders: &[],
             // File mechanics: a person's choice with every caution accepted.
             bidding: scuttle_core::safety::Bidding::User,
             acknowledged: &scuttle_core::safety::assess::CautionKind::ALL,
             installs: &scuttle_core::platform::installations::NO_INSTALL_AREAS,
-            developer_platform: None,
+            platform: Some(&self.world.platform),
+            cancel: None,
+            glance: None,
         }
     }
 
@@ -122,8 +125,8 @@ fn a_found_installer_can_be_quarantined_and_put_back_unchanged() {
 
 #[test]
 fn a_whole_ghost_directory_survives_a_round_trip() {
-    let bench = bench(abandoned_game());
-    let candidate = bench.find("Cyberpunk 2077").clone();
+    let bench = bench(removed_applications());
+    let candidate = bench.find("com.oldstudio.viewer").clone();
     let original = candidate.path.clone();
 
     let before: Vec<_> = walk_names(&original);
@@ -149,7 +152,7 @@ fn a_whole_ghost_directory_survives_a_round_trip() {
 #[test]
 fn nothing_scuttle_refuses_to_recommend_can_be_quarantined_anyway() {
     // The frontend could ask; the backend must still say no.
-    let bench = bench(abandoned_game());
+    let bench = bench(removed_applications());
     let refused = bench
         .candidates
         .iter()
@@ -232,7 +235,10 @@ fn permanent_removal_only_happens_when_it_is_asked_for() {
 
     // Well inside the retention window: the sweep must leave it alone.
     assert_eq!(
-        bench.quarantine.sweep_expired(NOW + 86_400).expect("sweep"),
+        bench
+            .quarantine
+            .sweep_expired(NOW + 86_400, || Some(()))
+            .expect("sweep"),
         0
     );
     assert_eq!(
@@ -271,14 +277,14 @@ fn the_sweep_clears_the_drawer_only_after_the_window_closes() {
     assert_eq!(
         bench
             .quarantine
-            .sweep_expired(NOW + 13 * 86_400)
+            .sweep_expired(NOW + 13 * 86_400, || Some(()))
             .expect("sweep"),
         0
     );
     assert_eq!(
         bench
             .quarantine
-            .sweep_expired(NOW + 15 * 86_400)
+            .sweep_expired(NOW + 15 * 86_400, || Some(()))
             .expect("sweep"),
         1
     );

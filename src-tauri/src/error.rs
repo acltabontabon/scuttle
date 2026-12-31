@@ -42,6 +42,11 @@ pub enum ScuttleError {
     #[error("{0}")]
     NeedsAcknowledgement(String),
 
+    /// Something is working in the folder right now. Trying again later is all
+    /// it takes.
+    #[error("{0}")]
+    InUse(String),
+
     #[error("scan already running")]
     ScanBusy,
 
@@ -78,6 +83,7 @@ impl ScuttleError {
             Self::Stale(_) => "stale",
             Self::Refused(_) => "refused",
             Self::NeedsAcknowledgement(_) => "needs_acknowledgement",
+            Self::InUse(_) => "in_use",
             Self::Transfer(_) => "transfer",
             Self::ScanBusy => "scan_busy",
             Self::Busy(_) => "busy",

@@ -273,28 +273,6 @@ impl Store {
         Ok(())
     }
 
-    /// Replace a finding's remembered state with what is there now. For a file
-    /// its size follows; a directory keeps the size it was measured at.
-    pub fn update_fingerprint(
-        &self,
-        finding_id: &str,
-        fingerprint: &crate::model::StateFingerprint,
-    ) -> Result<()> {
-        let conn = self.lock();
-        conn.execute(
-            "UPDATE findings SET fingerprint = ?2,
-                    size = CASE WHEN ?3 THEN ?4 ELSE size END
-             WHERE id = ?1",
-            params![
-                finding_id,
-                serde_json::to_string(fingerprint)?,
-                !fingerprint.is_dir,
-                fingerprint.size
-            ],
-        )?;
-        Ok(())
-    }
-
     /// Drop a record that never became anything, along with its checkpoint.
     pub fn delete_quarantine(&self, id: &str) -> Result<()> {
         let conn = self.lock();
@@ -476,7 +454,7 @@ impl Store {
         let mut statement = conn.prepare(
             "SELECT id, finding_id, original_path, stored_path, display_name, category, size,
                     content_hash, evidence, quarantined_unix, expires_unix, status, resolved_unix,
-                    mode, item_count, attention, keep
+                    mode, item_count, attention, keep, details
              FROM quarantine_items WHERE status = ?1",
         )?;
         let rows = statement.query_map(params![status.as_str()], super::row_to_quarantine)?;

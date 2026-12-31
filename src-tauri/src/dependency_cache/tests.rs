@@ -1,5 +1,5 @@
 use super::*;
-use filetime::FileTime;
+use crate::detectors::test_support::set_mtime;
 use std::fs;
 
 const NOW: i64 = 2_000_000_000;
@@ -14,7 +14,9 @@ impl Fixture {
         #[cfg(not(target_os = "macos"))]
         let temp = tempfile::tempdir().unwrap();
         // /tmp is a symlink on macOS; the reader checks every ancestor.
-        let home = fs::canonicalize(temp.path()).unwrap().join("home/tester");
+        let home = crate::safety::paths::resolved(temp.path())
+            .unwrap()
+            .join("home/tester");
         fs::create_dir_all(&home).unwrap();
         Self { _temp: temp, home }
     }
@@ -27,11 +29,7 @@ impl Fixture {
     fn age(&self, rel: &str, days: i64) {
         for entry in walkdir::WalkDir::new(self.home.join(rel)).contents_first(true) {
             let entry = entry.unwrap();
-            filetime::set_file_mtime(
-                entry.path(),
-                FileTime::from_unix_time(NOW - days * 86_400, 0),
-            )
-            .unwrap();
+            set_mtime(entry.path(), NOW - days * 86_400);
         }
     }
     fn maven(&self, version: &str, origin: &str) {
@@ -262,16 +260,18 @@ fn linked_roots_and_descendants_are_never_read_or_measured() {
 }
 
 #[test]
-fn generic_move_gate_protects_cache_contents_and_their_parents_when_preview_is_off() {
+fn nothing_but_the_tools_own_rules_reaches_into_a_cache_even_when_the_preview_is_off() {
     let f = Fixture::new();
     f.maven("1.0", "downloaded");
     let mut protected = ProtectedPaths::for_home(&f.home);
-    protect_managed(&mut protected, &locations(&f.home, &[]));
-    assert!(protected.is_protected(&f.home.join(".m2/repository/org/demo/lib/1.0/lib-1.0.jar")));
-    assert!(protected
-        .first_protected_descendant(&f.home.join(".m2"), &|| false)
-        .is_some());
-    assert!(!protected.is_protected(&f.home.join(".m2-neighbor/lib.jar")));
+    let artifact = f.home.join(".m2/repository/org/demo/lib/1.0/lib-1.0.jar");
+    assert_eq!(protected.kept_by_tool(&artifact), Some("Maven"));
+    assert_eq!(protected.kept_by_tool(&f.home.join(".m2")), Some("Maven"));
+    assert_eq!(
+        protected.kept_by_tool(&f.home.join(".m2-neighbor/lib.jar")),
+        None
+    );
+    // Locations somebody added are off limits altogether.
     let custom = CacheLocation {
         kind: CacheKind::Npm,
         path: f.home.join("custom/npm/_cacache"),
@@ -318,7 +318,7 @@ fn node_lockfile_integrities_and_yarn_package_metadata_protect_project_reference
 
 #[test]
 fn application_preview_obeys_opt_in_operation_gate_and_persisted_preferences() {
-    use crate::commands::{AppState, Operation, RummageRequest};
+    use crate::commands::{AppState, Operation};
     use crate::platform::testing::FixedPlatform;
     let f = Fixture::new();
     f.maven("1.0", "downloaded");
@@ -347,14 +347,12 @@ fn application_preview_obeys_opt_in_operation_gate_and_persisted_preferences() {
     assert_eq!(report.retention_days, 180);
     assert_eq!(report.entries.len(), 1);
     assert_eq!(state.current_operation(), None);
-    let dry = state
-        .dry_run(RummageRequest {
-            roots: Some(vec![f.home.clone()]),
-            include_developer_debris: Some(false),
-        })
-        .unwrap();
+    settings.scan_roots = vec![f.home.clone()];
+    settings.look_in_projects = false;
+    state.store().save_settings(&settings).unwrap();
+    let dry = state.dry_run().unwrap();
     assert!(dry.dependency_caches.is_some());
-    assert!(!dry.would_quarantine.iter().any(|e| e.path.contains(".m2")));
+    assert!(!dry.recommended.iter().any(|e| e.path.contains(".m2")));
     drop(state);
     let reopened = AppState::new(platform).unwrap();
     assert!(
@@ -407,7 +405,11 @@ fn custom_locations_refuse_credentials_relative_paths_and_structural_folders() {
             }],
             ..Default::default()
         };
-        assert!(validate_preferences(&mut preferences, &protected).is_err());
+        let nothing = Preferences::default();
+        assert!(validate_preferences(&mut preferences, &nothing, &protected).is_err());
+        // Saved before that was known: it stays, and other changes get through.
+        let before = preferences.clone();
+        assert!(validate_preferences(&mut preferences, &before, &protected).is_ok());
     }
     let mut preferences = Preferences {
         retention_days: 1,
@@ -417,7 +419,7 @@ fn custom_locations_refuse_credentials_relative_paths_and_structural_folders() {
         }],
         ..Default::default()
     };
-    validate_preferences(&mut preferences, &protected).unwrap();
+    validate_preferences(&mut preferences, &Preferences::default(), &protected).unwrap();
     assert_eq!(preferences.retention_days, 90);
     assert_eq!(preferences.locations[0].path, f.home.join("custom/gradle"));
 }
@@ -453,34 +455,39 @@ fn new_moves_are_refused_but_preexisting_drawer_cache_items_can_be_restored() {
         "evidence": [], "remark": null, "modified_unix": fingerprint.modified_unix,
         "accessed_unix": null, "created_unix": null, "group": [], "fingerprint": fingerprint,
     })).unwrap();
-    assert!(matches!(
-        state.hold_for_user(&candidate, &CautionKind::ALL),
-        Err(crate::ScuttleError::Refused(_))
-    ));
+    let refused = |candidate: &CleanupCandidate| {
+        let scope = state.action_scope();
+        let ctx = scope.ctx(Bidding::User, &CautionKind::ALL);
+        matches!(
+            state.quarantine().unwrap().hold(candidate, &ctx, NOW),
+            Err(crate::ScuttleError::Refused(_))
+        )
+    };
+    assert!(refused(&candidate));
     assert!(path.exists());
     // A generic parent-folder finding cannot evade the store protection.
     candidate.path = f.home.join(".npm");
     candidate.category = crate::model::Category::HeavyStrays;
     candidate.target_kind = crate::model::TargetKind::Directory;
     candidate.fingerprint = crate::safety::observe(&candidate.path).unwrap();
-    assert!(matches!(
-        state.hold_for_user(&candidate, &CautionKind::ALL),
-        Err(crate::ScuttleError::Refused(_))
-    ));
+    assert!(refused(&candidate));
     candidate.path = path.clone();
     candidate.category = crate::model::Category::Caches;
     candidate.target_kind = crate::model::TargetKind::File;
     candidate.fingerprint = crate::safety::observe(&path).unwrap();
-    // Simulate a record held under the previous release's protection table.
-    let protected = state.base_protected_paths();
+    // Simulate a record held by a release that knew nothing about this place.
+    let protected = ProtectedPaths::for_home(f.home.join("somebody else"));
     let roots = vec![f.home.clone()];
     let ctx = ActionContext {
         protected: &protected,
         allowed_roots: &roots,
+        build_folders: &[],
         bidding: Bidding::UserSpecific,
         acknowledged: &CautionKind::ALL,
         installs: &crate::platform::installations::NO_INSTALL_AREAS,
-        developer_platform: None,
+        platform: None,
+        cancel: None,
+        glance: None,
     };
     let legacy_store =
         Arc::new(Store::open(&state.platform().data_dir().join("scuttle.db")).unwrap());
@@ -606,7 +613,7 @@ fn a_manifest_removed_after_reading_marks_the_inventory_partial() {
 fn unknown_modification_times_make_aggregate_metadata_partial() {
     let f = Fixture::new();
     let path = f.file("cache/blob", "content");
-    filetime::set_file_mtime(&path, FileTime::from_unix_time(-1, 0)).unwrap();
+    set_mtime(&path, -1);
     let protected = ProtectedPaths::for_home(&f.home);
     let mut reader = reader::Reader::new(&protected, &|| false);
     let measured = reader.measure(&path);

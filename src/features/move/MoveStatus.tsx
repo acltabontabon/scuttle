@@ -31,7 +31,7 @@ export function MoveTrack({
     <div
       className={styles.track}
       role="progressbar"
-      aria-label="Moving into the drawer"
+      aria-label="Moving to the Drawer"
       aria-valuemin={0}
       aria-valuemax={determinate ? snapshot!.total! : undefined}
       // Only a real count is a value. For indeterminate work the attribute is

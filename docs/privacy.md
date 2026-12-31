@@ -28,21 +28,37 @@ against a signature before it is used.
 directory structure, and information the platform already publishes about
 installed applications and running processes.
 
+Of a running process Scuttle looks at its name, where its program is, which
+folder it works in and which paths it was given, to tell whether a build is
+going on in *this* project. Command lines are reduced to the paths in them the
+moment they are read, because people put passwords there. Where a name says too
+little, the word for what a program was told to do is kept as well: `run` of
+`npm run`, `pytest` of `python -m pytest`. All of it stays in memory until the
+scan or the move is over.
+
 **Contents, in these specific cases:**
 
-1. **Duplicate detection** hashes file contents (BLAKE3) to confirm that two
+1. **Your projects.** To know what a folder is, Scuttle reads the small files
+   that say so: manifests and lockfiles (`Cargo.toml`, `package.json`,
+   `build.gradle`, `pyproject.toml`, a Unity project version, …), the markers
+   build tools leave in their output, and from Git the index, the last commit's
+   list of files and the ignore rules. Source files are never opened, only
+   measured. Nothing is run, not even Git. This is on unless you switch off
+   *Look in my projects*, and background checks do it too.
+2. **Game launchers.** The records Steam, Epic, GOG and Ubisoft keep of what is
+   installed and where.
+3. **Duplicate detection** hashes file contents (BLAKE3) to confirm that two
    same-size files really are identical. The hash is compared and, for
-   quarantined files under 128 MB, stored. The contents are never stored.
-2. **Screenshot grouping** decodes images to compute a 64-bit perceptual hash,
+   files under 128 MB that go into the Drawer, stored. The contents are never
+   stored.
+4. **Screenshot grouping** decodes images to compute a 64-bit perceptual hash,
    to find near-identical captures. The image is decoded, hashed and dropped.
-3. **Application metadata** — `Info.plist` on macOS, the uninstall registry on
+5. **Archives you may have unpacked.** The list of files at the end of a `.zip`
+   is read, and if everything in it seems to be unpacked beside it, those files
+   are read once to compare checksums. Nothing is stored or unpacked.
+6. **Application metadata** — `Info.plist` on macOS, the uninstall registry on
    Windows — is read to find out what is installed.
-4. **Opt-in developer verification** reads bounded build markers/manifests and
-   the Git metadata needed for repository ownership, index/HEAD tracked paths
-   and ignore rules. It never executes project scripts or Git commands. Source
-   files are measured through metadata, not opened. Background checks skip these
-   content reads and show only preliminary developer findings.
-5. **Opt-in dependency cache preview** reads bounded Maven POMs and
+7. **Opt-in dependency cache preview** reads bounded Maven POMs and
    `_remote.repositories` origin markers, Gradle dependency lockfiles and wrapper
    properties, Node `package.json`, npm lockfiles/shrinkwrap and selected Yarn
    package manifests. It does not execute tools or scripts, read Maven/npm/Gradle
@@ -50,12 +66,13 @@ installed applications and running processes.
    Background checks do not run it. Its report stays in memory; only preferences
    and custom locations are saved. OS-managed access timestamps may change when
    manifests are read; Scuttle never treats them as last-use evidence.
-
-6. **Organization** uses filenames and metadata to find loose screenshots and
+8. **Organization** uses filenames and metadata to find loose screenshots and
    installers. Opening the review decodes bounded local screenshot thumbnails;
    moving and undoing read file contents to verify integrity with BLAKE3.
    Thumbnails are not persisted or uploaded. No OCR or content classification
    is performed, and background checks never run organization.
+
+Files that are only in the cloud are never downloaded to look at them.
 
 Scuttle does not read documents to classify them. A folder is judged by the
 shape of what is in it — extensions, names, counts — not by opening the files.
@@ -70,10 +87,11 @@ results. These are never opened, never measured, never counted:
 - SSH and GPG keys, cloud credentials, password stores
 - Password vaults (`.kdbx`, `.opvault`, `.keychain`, …)
 - Browser profiles
-- Version-control internals during ordinary traversal; full opt-in developer
-  verification makes the narrow read-only metadata exception described above
+- What coding agents keep about you: conversations, memories, settings, sign-ins
+- Version-control internals, apart from the read-only exception for projects
+  described above
 - Cloud-sync folders (Dropbox, OneDrive, iCloud Drive, Google Drive, …)
-- Device backups
+- Backups of phones and tablets, Time Machine and File History
 - Sandboxed application containers
 - The operating system's own directories
 
@@ -86,23 +104,30 @@ A single SQLite database:
 - macOS — `~/Library/Application Support/Scuttle/scuttle.db`
 - Windows — `%LOCALAPPDATA%\Scuttle\scuttle.db`
 
-It holds scan runs, findings, evidence, ignore lists, quarantine records,
-cleanup history and settings. Findings include full paths — they have to, since
-that's what the actions operate on.
+It holds scan runs, findings, evidence, what you kept or ignored, Drawer
+records, where the Drawers are, cleanup history and settings. Findings include
+full paths — they have to, since that's what the actions operate on.
 
-Developer evidence stores aggregate metadata fingerprints, modification times,
-project paths and verification results, not source contents or Git history.
+For a build it stores which project it belongs to, sizes, dates, and one
+fingerprint made from the names, sizes and dates inside, so that the same thing
+can be recognised before it moves. No source contents and no Git history.
 
 It does **not** hold an index of your filesystem. Scuttle is not Spotlight.
 Only files that became findings are recorded, and old scans are pruned on
 launch.
 
-Quarantined items live beside it under `Quarantine/`, one directory per item,
-with a JSON manifest recording where each came from and why.
+What is in the Drawer lies beside it under `Quarantine/`, one directory per item,
+with a JSON manifest recording where each came from and why. Things from another
+drive are held on that drive instead, in a hidden folder called
+`.scuttle-drawer` that only your account can open where the drive supports that.
 
-To remove everything Scuttle knows, quit it and delete that directory. (Restore
-anything you still want from the drawer first — deleting the folder deletes the
-quarantined files with it.)
+If the database is ever damaged, Scuttle sets it aside as
+`scuttle-damaged-<time>.db` in the same directory and starts a new one. You can
+delete the old file.
+
+To remove everything Scuttle knows, quit it and delete that directory, and
+`.scuttle-drawer` on other drives you cleaned. (Put back anything you still want
+from the Drawer first — deleting the folders deletes what is in them.)
 
 ## Logging
 
@@ -141,11 +166,12 @@ helper process, no service and no daemon.
 first one. When it is on, Scuttle looks around at most once a day.
 
 **What a background check looks at is deliberately less than a rummage.** It
-uses the same folders, the same ignore lists and the same safety rules, but it
-reads no file contents at all — so it cannot find duplicates or near-identical
-screenshots, both of which need hashing or decoding. Developer findings are
-preliminary: build markers and Git metadata are not read in background checks. The findings screen says
-so, because an empty pile should not be mistaken for a pile that was searched.
+uses the same folders, the same decisions of yours and the same safety rules,
+and it reads the small files that say what a project is (the first two points
+above). It opens no file of your own, so it cannot find duplicates,
+near-identical screenshots or archives already unpacked, all of which need
+reading. The findings screen says so, because an empty list should not be
+mistaken for a place that was searched.
 
 It never moves, deletes or selects anything. Discovery and modification stay
 separate; a check that found something has found something, and that is all.
@@ -195,8 +221,8 @@ accessibility permissions. Denying a prompt means Scuttle sees less; it will
 report the places it could not read rather than failing.
 
 On Windows, Scuttle reads the uninstall registry hives under `HKLM` and `HKCU`
-for installed-application names, and runs `tasklist` to see what is running. It
-requires no elevation.
+for installed-application names, and those of GOG and Ubisoft for installed
+games. It requires no elevation.
 
 ## Organization records
 

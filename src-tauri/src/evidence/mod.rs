@@ -47,6 +47,8 @@ pub enum EvidenceKind {
     NearDuplicateImage { group_size: u32 },
     /// A newer installer for the same product is sitting next to it.
     NewerInstallerPresent { newer: String },
+    /// Every file in an archive is also right beside it, unpacked.
+    AlreadyUnpacked { files: u32 },
     /// The file extension is an installer format on this platform.
     InstallerFormat { ext: String },
     /// Filename matches a platform screenshot convention.
@@ -63,10 +65,57 @@ pub enum EvidenceKind {
     GeneratedContent { reason: String },
     /// A build directory with a project manifest beside it.
     BuildOutputOfProject { manifest: String },
-    /// Full read-only developer verification; absent on older findings.
-    DeveloperArtifact {
-        state: Box<crate::detectors::developer::DeveloperArtifact>,
-    },
+    /// How Scuttle 0.2 and earlier recorded build folders. Still readable so
+    /// old findings and Drawer records load; it no longer proves anything.
+    DeveloperArtifact { state: serde_json::Value },
+    /// A build tool or engine left proof that it made this.
+    GeneratedBy { tool: String, proof: String },
+    /// What it was made from is still there, so it can be made again.
+    RebuildableFrom { source: String },
+    /// Version control has been told to leave this out.
+    IgnoredByGit,
+    /// It is inside a repository that does not mention it either way.
+    NotIgnoredByGit,
+    /// There is a repository around it that Scuttle could not read.
+    RepositoryUnreadable,
+    /// Something in here is under version control.
+    TrackedFiles,
+    /// Whole days since anything in it was written.
+    NotWrittenFor { days: u32 },
+    /// Still part of current work.
+    WrittenRecently { days: u32 },
+    /// Something newer has taken its place.
+    Superseded { by: String },
+    /// What it belonged to no longer exists.
+    OriginGone { what: String },
+    /// The project is in active use; its output is judged on its own.
+    ProjectActive { days: u32 },
+    /// The project is in active use and needs this to run at all.
+    NeededByProject { days: u32 },
+    /// Nobody has worked on the project for a while.
+    ProjectQuiet { days: u32 },
+    /// Whether a tool is using it could not be established.
+    ActivityUnknown,
+    /// An editor has the project open and will rebuild what it misses.
+    OpenIn { by: String },
+    /// It can be made again, at a price worth knowing beforehand.
+    ExpensiveToRemake { what: String },
+    /// Things beside it that Scuttle did not recognise and is leaving alone.
+    LeftAlone { what: String },
+    /// Finished work, not scaffolding: installers, packages, exported games.
+    FinishedOutput { what: String },
+    /// A document or database among the output.
+    HoldsWork { what: String },
+    /// It is in a folder that exists for files nobody keeps.
+    MeantToBeTemporary { place: String },
+    /// Getting it back needs the internet.
+    NeedsDownload { what: String },
+    /// Its contents may not be possible to fetch again.
+    MayNotDownload { why: String },
+    /// Interrupted work nothing will pick up again.
+    Interrupted { what: String },
+    /// Shown so a person knows it is there; Scuttle never moves it.
+    ForYouToDecide { why: String },
     /// The project was worked on recently. Negative for developer debris.
     ProjectRecentlyActive { days: u32 },
     /// A version control directory is at or above this path.
@@ -90,6 +139,29 @@ pub enum EvidenceKind {
     DownloadedFromInternet,
     /// The file name reads like an installer ("Setup", "Installer").
     NamedLikeInstaller,
+}
+
+impl EvidenceKind {
+    /// What it is filed under: `ORIGIN_GONE`.
+    pub fn name(&self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| Some(v.get("kind")?.as_str()?.to_string()))
+            .unwrap_or_default()
+    }
+
+    /// True for observations that come true by themselves if nobody does
+    /// anything, and for plain size. Neither is news about a thing.
+    pub fn is_about_time(&self) -> bool {
+        matches!(
+            self,
+            EvidenceKind::UntouchedFor { .. }
+                | EvidenceKind::NotWrittenFor { .. }
+                | EvidenceKind::ProjectQuiet { .. }
+                | EvidenceKind::LargeSize { .. }
+                | EvidenceKind::NoProcessUsingIt
+        )
+    }
 }
 
 /// A single observation, with its arithmetic already resolved.
@@ -187,6 +259,15 @@ fn describe(kind: &EvidenceKind) -> (String, i32, Option<Risk>) {
             Some(Risk::Moderate),
         ),
         NewerInstallerPresent { newer } => (format!("A newer copy exists: {newer}"), 35, None),
+        AlreadyUnpacked { files } => (
+            if *files == 1 {
+                "The one file in it is already unpacked beside it".to_string()
+            } else {
+                format!("All {files} files in it are already unpacked beside it")
+            },
+            70,
+            Some(Risk::Moderate),
+        ),
         InstallerFormat { ext } => (format!("A .{ext} installer package"), 30, None),
         ScreenshotNamePattern { pattern } => (
             format!("Named like a screenshot ({pattern})"),
@@ -208,38 +289,126 @@ fn describe(kind: &EvidenceKind) -> (String, i32, Option<Risk>) {
             (format!("{owner} rebuilds this when it needs it"), 30, None)
         }
         GeneratedContent { reason } => (format!("Contents look generated — {reason}"), 25, None),
-        DeveloperArtifact { state } => {
-            let now = chrono::Utc::now().timestamp();
-            let source_age = state
-                .source
-                .age(now)
-                .map(|d| format!("{d} days"))
-                .unwrap_or_else(|| "unknown".into());
-            let output_age = state
-                .output
-                .age(now)
-                .map(|d| format!("{d} days"))
-                .unwrap_or_else(|| "unknown".into());
-            let verified = state.verified(now);
-            (
+        DeveloperArtifact { .. } => (
+            "Found by an earlier version of Scuttle. Rummage again to check it properly"
+                .to_string(),
+            0,
+            Some(Risk::Moderate),
+        ),
+        GeneratedBy { tool, proof } => (format!("Made by {tool}: {proof}"), 55, None),
+        RebuildableFrom { source } => (
+            format!("Can be made again: {source} is still there"),
+            25,
+            None,
+        ),
+        IgnoredByGit => (
+            "Git ignores it, so it is not part of the project's history".to_string(),
+            15,
+            None,
+        ),
+        NotIgnoredByGit => (
+            "Git does not ignore it, so somebody may have meant to keep it".to_string(),
+            -10,
+            Some(Risk::Moderate),
+        ),
+        RepositoryUnreadable => (
+            "Scuttle could not read the repository around it, so it cannot tell what is tracked"
+                .to_string(),
+            -20,
+            Some(Risk::Moderate),
+        ),
+        TrackedFiles => (
+            "Holds files that are under version control".to_string(),
+            -1000,
+            Some(Risk::Protected),
+        ),
+        NotWrittenFor { days } => (
+            format!("Nothing in it has been written for {}", in_days(*days)),
+            10,
+            None,
+        ),
+        WrittenRecently { days } => (
+            format!(
+                "Part of current work: last written {}",
+                if *days == 0 {
+                    "today".to_string()
+                } else {
+                    format!("{} ago", in_days(*days))
+                }
+            ),
+            -20,
+            Some(Risk::Moderate),
+        ),
+        Superseded { by } => (format!("Out of date: {by}"), 30, None),
+        OriginGone { what } => (format!("{what} no longer exists"), 30, None),
+        ProjectActive { days } => (
+            if *days == 0 {
+                "The project was worked on today, but not with this".to_string()
+            } else {
                 format!(
-                    "{} for {}. Project last modified: {source_age}; output: {output_age}. {}",
-                    state.artifact_kind.label(),
-                    state
-                        .project
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy(),
-                    if verified {
-                        "Build markers and repository safety checked. No relevant running tool was found.".into()
-                    } else {
-                        state.caution(now)
-                    }
-                ),
-                if verified { 80 } else { 0 },
-                if verified { None } else { Some(Risk::Moderate) },
-            )
-        }
+                    "The project was worked on {} ago, but not with this",
+                    in_days(*days)
+                )
+            },
+            0,
+            None,
+        ),
+        NeededByProject { days } => (
+            format!(
+                "The project was worked on {} and needs this to run",
+                if *days == 0 {
+                    "today".to_string()
+                } else {
+                    format!("{} ago", in_days(*days))
+                }
+            ),
+            -20,
+            Some(Risk::Moderate),
+        ),
+        ProjectQuiet { days } => (
+            format!("Nobody has worked on the project for {}", in_days(*days)),
+            10,
+            None,
+        ),
+        ActivityUnknown => (
+            "Scuttle could not tell whether something is using it".to_string(),
+            -20,
+            Some(Risk::Moderate),
+        ),
+        OpenIn { by } => (
+            format!("{by} has the project open and will rebuild what it needs"),
+            0,
+            None,
+        ),
+        ExpensiveToRemake { what } => (what.clone(), 0, Some(Risk::Moderate)),
+        LeftAlone { what } => (
+            format!("Left where it is, because Scuttle does not recognise it: {what}"),
+            0,
+            None,
+        ),
+        FinishedOutput { what } => (
+            format!("Holds finished work you may have meant to keep: {what}"),
+            -10,
+            Some(Risk::Moderate),
+        ),
+        HoldsWork { what } => (
+            format!("Something in here may be somebody's work: {what}"),
+            -20,
+            Some(Risk::Moderate),
+        ),
+        MeantToBeTemporary { place } => (
+            format!("In {place}, which is meant for things nobody keeps"),
+            60,
+            None,
+        ),
+        NeedsDownload { what } => (format!("Getting it back downloads {what} again"), 0, None),
+        MayNotDownload { why } => (
+            format!("Some of it may not be possible to download again: {why}"),
+            -15,
+            Some(Risk::Moderate),
+        ),
+        Interrupted { what } => (format!("Left by unfinished work: {what}"), 35, None),
+        ForYouToDecide { why } => (why.clone(), -1000, Some(Risk::Protected)),
         BuildOutputOfProject { manifest } => (
             format!("Build output for the project described by {manifest}"),
             30,
@@ -286,6 +455,13 @@ fn describe(kind: &EvidenceKind) -> (String, i32, Option<Risk>) {
             None,
         ),
         NamedLikeInstaller => ("Named like an installer".to_string(), 10, None),
+    }
+}
+
+fn in_days(days: u32) -> String {
+    match days {
+        1 => "1 day".to_string(),
+        d => format!("{d} days"),
     }
 }
 
@@ -499,6 +675,10 @@ mod tests {
                 library: "Steam".into(),
             },
             UntouchedFor { days: 3 },
+            HoldsWork {
+                what: "a.sqlite".into(),
+            },
+            MeantToBeTemporary { place: "A".into() },
             RecentlyTouched { days: 1 },
             RecentlyTouched { days: 4 },
             KnownCachePath { owner: "A".into() },
@@ -509,6 +689,8 @@ mod tests {
             ExactDuplicate { copies: 5 },
             NearDuplicateImage { group_size: 3 },
             NewerInstallerPresent { newer: "n".into() },
+            AlreadyUnpacked { files: 1 },
+            AlreadyUnpacked { files: 7 },
             InstallerFormat { ext: "dmg".into() },
             ScreenshotNamePattern {
                 pattern: "p".into(),

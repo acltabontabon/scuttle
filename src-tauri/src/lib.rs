@@ -3,18 +3,22 @@
 //! Everything trust-sensitive lives here: traversal, detection, evidence,
 //! safety, quarantine and persistence. The webview asks; this crate decides.
 
+pub mod accounting;
 pub mod background;
 pub mod burrow;
 pub mod cli;
+pub mod clock;
 pub mod commands;
 pub mod dependency_cache;
 pub mod detectors;
 pub mod error;
 pub mod evidence;
+pub mod kept;
 pub mod model;
 pub mod organization;
 pub mod platform;
 pub mod quarantine;
+pub mod results;
 pub mod safety;
 pub mod scanning;
 pub mod space;
@@ -22,6 +26,7 @@ pub mod storage;
 pub mod tray;
 pub mod updater;
 pub mod window;
+pub mod workshop;
 
 pub use error::{Result, ScuttleError};
 
@@ -29,6 +34,8 @@ use tauri::Manager;
 
 /// Start the desktop application.
 pub fn run() {
+    platform::leave_the_cloud_alone();
+
     // `--dry-run` and friends answer without ever opening a window.
     let Some(launch) = cli::handle_arguments() else {
         return;

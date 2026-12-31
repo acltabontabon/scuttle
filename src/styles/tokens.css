@@ -14,6 +14,9 @@
   --paper-deep: #eae5da;
   --paper-raised: #fcfaf5;
   --hollow: #e2d7c4;
+  /* What lies behind a dialog: --hollow, half there. Written out rather than
+     mixed, because the WebKit of macOS 10.15 has no color-mix(). */
+  --scrim: rgba(226, 215, 196, .57);
   /* Hairline separators. Distinct from --hollow because a recessed fill and a
      border want to move in opposite directions from the surface: in dark mode
      --hollow is darker than the paper, which made every rule in the interface
@@ -124,10 +127,13 @@
  * warmth. No pure black, no neon.
  */
 :root[data-theme="dark"] {
+  color-scheme: dark;
+
   --paper: #1d1916;
   --paper-deep: #171310;
   --paper-raised: #262019;
   --hollow: #120f0d;
+  --scrim: rgba(18, 15, 13, .57);
   --rule: #423930;
 
   --ink: #ece2d3;
@@ -156,10 +162,13 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
     --paper: #1d1916;
     --paper-deep: #171310;
     --paper-raised: #262019;
     --hollow: #120f0d;
+    --scrim: rgba(18, 15, 13, .57);
     --rule: #423930;
 
     --ink: #ece2d3;

@@ -173,15 +173,32 @@ pub struct InstallAreas {
     pub containers: Vec<PathBuf>,
     /// Each of these is an installed application.
     pub explicit: Vec<PathBuf>,
+    /// Where game launchers keep games. On Windows that is inside their own
+    /// folder among the applications. Installed games are in `explicit`.
+    pub libraries: Vec<PathBuf>,
 }
 
 /// Knowing of no install locations at all. Structure is still recognised.
 pub static NO_INSTALL_AREAS: InstallAreas = InstallAreas {
     containers: Vec::new(),
     explicit: Vec::new(),
+    libraries: Vec::new(),
 };
 
 impl InstallAreas {
+    /// Applications get moved to bigger drives too, with a link left behind.
+    /// One is installed wherever a record says, and where that really is.
+    pub fn settled(mut self, home: &Path) -> Self {
+        for places in [&mut self.containers, &mut self.explicit] {
+            let again: Vec<PathBuf> = places
+                .iter()
+                .filter_map(|place| paths::elsewhere(place, home))
+                .collect();
+            places.extend(again);
+        }
+        self
+    }
+
     /// The installation that `path` is part of — the path itself, or the
     /// outermost ancestor below `boundary` that looks installed.
     ///
@@ -200,6 +217,36 @@ impl InstallAreas {
         self.contained_with(dir, max_depth, &looks_installed)
     }
 
+    /// The installation `path` is part of, going by where applications are
+    /// installed on this machine and not by what a folder looks like.
+    pub fn reserved(&self, path: &Path) -> Option<InstallRoot> {
+        let path = paths::normalize(path);
+        // What lies around a library is its launcher, and a folder in the
+        // library is no part of that.
+        let library = self
+            .libraries
+            .iter()
+            .filter(|library| paths::is_strictly_within(&path, library))
+            .max_by_key(|library| library.components().count());
+        let is_launcher =
+            |place: &Path| library.is_some_and(|l| paths::is_strictly_within(l, place));
+        for explicit in &self.explicit {
+            if paths::is_within(&path, explicit) && !is_launcher(explicit) {
+                return Some(root_of(explicit, InstallKind::InstallLocation));
+            }
+        }
+        self.containers
+            .iter()
+            .find(|container| paths::is_strictly_within(&path, container))
+            .filter(|container| !is_launcher(container))
+            .map(|container| {
+                // The child of the container that holds `path`.
+                let depth = paths::normalize(container).components().count();
+                let child: PathBuf = path.components().take(depth + 1).collect();
+                root_of(&child, InstallKind::InstallLocation)
+            })
+    }
+
     fn enclosing_with(
         &self,
         path: &Path,
@@ -207,18 +254,8 @@ impl InstallAreas {
         looks: &dyn Fn(&Path) -> Option<InstallKind>,
     ) -> Option<InstallRoot> {
         let path = paths::normalize(path);
-        for explicit in &self.explicit {
-            if paths::is_within(&path, explicit) {
-                return Some(root_of(explicit, InstallKind::InstallLocation));
-            }
-        }
-        for container in &self.containers {
-            if paths::is_strictly_within(&path, container) {
-                // The child of the container that holds `path`.
-                let depth = paths::normalize(container).components().count();
-                let child: PathBuf = path.components().take(depth + 1).collect();
-                return Some(root_of(&child, InstallKind::InstallLocation));
-            }
+        if let Some(known) = self.reserved(&path) {
+            return Some(known);
         }
 
         let mut best = None;
@@ -310,6 +347,10 @@ impl InstallIndex {
     pub fn contained(&self, dir: &Path, max_depth: usize) -> Option<InstallRoot> {
         self.areas
             .contained_with(dir, max_depth, &|d| self.looks(d))
+    }
+
+    pub fn reserved(&self, path: &Path) -> Option<InstallRoot> {
+        self.areas.reserved(path)
     }
 
     /// The installation a path belongs to or holds, whichever applies.
@@ -480,12 +521,57 @@ mod tests {
         touch(&inner, 10);
         let areas = InstallAreas {
             containers: vec![programs.clone()],
-            explicit: vec![],
+            ..Default::default()
         };
         assert_eq!(
             areas.enclosing(&inner, None).unwrap().root,
             programs.join("SomeEditor")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_application_that_moved_is_installed_where_it_is_now() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = paths::resolved(temp.path()).unwrap();
+        std::fs::create_dir_all(home.join("drive/Editor")).unwrap();
+        std::os::unix::fs::symlink(home.join("drive"), home.join("Programs")).unwrap();
+        let areas = InstallAreas {
+            explicit: vec![home.join("Programs/Editor")],
+            ..Default::default()
+        };
+        let moved = home.join("drive/Editor/setup.exe");
+        assert!(areas.reserved(&moved).is_none());
+        let areas = areas.settled(&home);
+        assert_eq!(areas.reserved(&moved).unwrap().name, "Editor");
+        let recorded = home.join("Programs/Editor/setup.exe");
+        assert!(areas.reserved(&recorded).is_some());
+    }
+
+    #[test]
+    fn a_launcher_is_an_application_and_the_library_inside_it_is_not() {
+        let programs = Path::new("/Programs");
+        let galaxy = programs.join("Galaxy");
+        let areas = InstallAreas {
+            containers: vec![programs.into()],
+            explicit: vec![galaxy.clone(), galaxy.join("Games/Kept")],
+            libraries: vec![galaxy.join("Games")],
+        };
+        let of = |path: &str| areas.reserved(&programs.join(path)).map(|found| found.name);
+        assert_eq!(of("Galaxy/bin/galaxy.exe").as_deref(), Some("Galaxy"));
+        assert_eq!(of("Galaxy/Games").as_deref(), Some("Galaxy"));
+        assert_eq!(of("Galaxy/Games/Kept/data").as_deref(), Some("Kept"));
+        assert_eq!(of("Galaxy/Games/Gone/data"), None);
+        assert_eq!(of("Editor/editor.exe").as_deref(), Some("Editor"));
+
+        // A game somebody installed right among the applications does not turn
+        // all of them into a library.
+        let areas = InstallAreas {
+            libraries: vec![programs.into()],
+            ..areas
+        };
+        let of = |path: &str| areas.reserved(&programs.join(path)).map(|found| found.name);
+        assert_eq!(of("Editor/editor.exe").as_deref(), Some("Editor"));
     }
 
     #[test]

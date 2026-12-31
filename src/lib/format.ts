@@ -1,4 +1,4 @@
-import type { Evidence } from './types'
+import type { Details } from './types'
 
 /**
  * Presentation helpers.
@@ -30,7 +30,7 @@ export function bytesParts(value: number): { value: string; unit: string } {
   return { value: whole.slice(0, space), unit: whole.slice(space + 1) }
 }
 
-export function daysAgo(unix: number | null, now = Date.now()): number | null {
+function daysAgo(unix: number | null, now = Date.now()): number | null {
   if (unix === null) return null
   return Math.max(0, Math.floor((now / 1000 - unix) / 86400))
 }
@@ -82,15 +82,31 @@ export function scatter(seed: string, salt = 0): number {
   return ((hash >>> 0) % 100000) / 100000
 }
 
-/** Developer sizes may be lower bounds when a protected or unreadable entry was skipped. */
-export function hasPartialSize(item: { evidence: Evidence[] }): boolean {
-  const state = item.evidence.find((e) => e.kind.kind === 'DEVELOPER_ARTIFACT')?.kind.state
-  const partial = state && typeof state === 'object' && 'output' in state
-    && state.output && typeof state.output === 'object' && 'complete' in state.output
-    && state.output.complete === false
-  return Boolean(partial)
+/** Some of it could not be read, so there is at least this much. */
+export function hasPartialSize(item: { details?: Details }): boolean {
+  return item.details?.disk?.partial === true
 }
 
-export function findingBytes(item: { size: number; evidence: Evidence[] }): string {
-  return `${hasPartialSize(item) ? 'at least ' : ''}${bytes(item.size)}`
+export function findingBytes(item: { size: number; details?: Details }): string {
+  return atLeast(item.size, hasPartialSize(item))
+}
+
+/** A figure that says so when it is only a floor. */
+export function atLeast(value: number, floor: boolean): string {
+  return `${floor ? 'at least ' : ''}${bytes(value)}`
+}
+
+/** The same words at the start of a sentence. */
+export function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** "all 3", and "both" when that is all there is. */
+export function allOf(n: number): string {
+  return n === 2 ? 'both' : `all ${n.toLocaleString('en-US')}`
+}
+
+/** "1 thing", "1,204 things". */
+export function count(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 }

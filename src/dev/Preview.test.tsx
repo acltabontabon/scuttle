@@ -24,20 +24,28 @@ async function click(label: string) {
   await act(async () => button!.click())
 }
 
-it('opens every category and resets selection when navigating to another pile', async () => {
+it('goes from a rummage to a reviewed cleanup without opening a single folder', async () => {
   await act(async () => root.render(<Preview />))
   await click('Rummage')
-  await click('Installers —')
-  expect(host.querySelector('main h2')?.textContent).toBe('Installers')
-  const first = host.querySelector('main input[type="checkbox"]') as HTMLInputElement
-  await act(async () => first.click())
-  expect(host.querySelector('main')?.textContent).toContain('1 of 2 picked')
-  // These scene buttons change the category without unmounting the App.
-  await click('Screenshots pile')
-  expect(host.querySelector('main h2')?.textContent).toBe('Screenshots')
-  expect(host.querySelector('main')?.textContent).toContain('nothing picked yet')
-  expect((host.querySelector('main input[type="checkbox"]') as HTMLInputElement).checked).toBe(false)
+  const main = host.querySelector('main')!
+  expect(main.textContent).toContain('could be freed')
   expect(host.querySelector('nav [aria-current="page"]')?.textContent).toBe('Findings')
+  await click('Select 12 recommended')
+  expect(main.textContent).toContain('12 things selected')
+  await click('Put in the Drawer…')
+  const review = host.querySelector('[role="dialog"]')!
+  expect(review.textContent).toContain('Before anything moves')
+  expect(review.textContent).toContain('Move 12 to the Drawer')
+})
+
+it('shows one kind at a time and comes back to all of them', async () => {
+  await act(async () => root.render(<Preview />))
+  await click('Rummage')
+  await click('Screenshots:')
+  const main = host.querySelector('main')!
+  expect(main.textContent).toContain('1 place shown.')
+  await click('Show everything')
+  expect(main.textContent).not.toContain('1 place shown.')
 })
 
 it('lets the scan help open sample folders and change which ones are included', async () => {

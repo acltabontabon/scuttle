@@ -32,9 +32,10 @@ export function keepInTrayHint(platform: string): string {
 
 export const CHECKS_HINT =
   'At most one look a day, and only when the machine seems able to spare it — ' +
-  'on mains power, not saving battery, and not busy with something else. It reads ' +
-  'names, sizes and dates and never opens a file, so duplicates and near-identical ' +
-  'screenshots still need a rummage you start yourself. Nothing is moved or removed.'
+  'on mains power, not saving battery, and not busy with something else. It goes by ' +
+  'names, sizes and dates, and by the small files that say what a project is. It never ' +
+  'opens yours, so duplicates, near-identical screenshots and archives already unpacked ' +
+  'still need a rummage you start yourself. Nothing is moved or removed.'
 
 export const NOTIFY_HINT =
   'One quiet summary a day at most, and only when something new has turned up. ' +
@@ -148,9 +149,9 @@ export function whenish(secondsAgo: number): string {
  * "you have no duplicates" when what actually happened is that nobody looked.
  */
 export const GLANCE_CAVEAT =
-  'This was a background check. It read names, sizes and dates without opening ' +
-  'anything, so duplicates and near-identical screenshots are not in here — a ' +
-  'rummage you start will look for those and verify preliminary developer findings.'
+  'This was a background check. It never opens your files, so duplicates, near-identical ' +
+  'screenshots and archives already unpacked are not in here. A rummage you start looks ' +
+  'for those too.'
 
 export const CANCELLED_CAVEAT =
   'This look was stopped part-way. What turned up is real; what is missing was ' +

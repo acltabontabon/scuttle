@@ -8,6 +8,139 @@ major version is 0, a minor bump may change behaviour.
 
 ## [Unreleased]
 
+**Make room, and know why.**
+
+Weeks of building, branching and trying things leave a lot on a disk, most of it
+in projects somebody still works on. Scuttle now understands what built what. It
+finds the parts nobody needs any more, says how it knows and what each one costs
+to make again, and cleans up what it recommends in one go. There is always a way
+back.
+
+### Highlights
+
+- **Old builds in busy projects.** Every build is judged by itself, not by the
+  project around it. Last spring's release build, or what an earlier Rust version
+  left in `target`, can go while today's work stays.
+- **Everything you build with.** Rust, Bevy and Tauri, Gradle, Maven and Android,
+  JavaScript and TypeScript frameworks, Python, .NET, CMake, Meson, Visual C++,
+  Swift and Xcode, Unity, Unreal and Godot. Each is recognised by what only it
+  leaves behind, never by a folder's name.
+- **What coding agents leave around.** Session folders, logs, recordings and the
+  builds inside quiet worktrees. Instructions, memories, conversations,
+  credentials and uncommitted work are never touched, and no worktree is ever
+  removed.
+- **One list instead of piles.** Findings are grouped by the project, game or app
+  they belong to and are **recommended**, up for **review** or **protected**.
+  Clean up everything recommended after one review.
+- **A Drawer on every drive.** Things are held on the drive they came from, so
+  putting away 50 GB takes a moment and no extra space. Scuttle says what is held
+  and, once you remove it for good, how much you really got back.
+
+**Try it:** Rummage → **Clean up what's recommended…** → review → confirm. Then
+open the Drawer when you are sure.
+
+### Added
+
+- Projects are found by themselves in your home folder, in Documents and at the
+  top of other built-in drives, monorepos and nested projects included. Add
+  folders of your own, on any drive, in Settings.
+- **Add another folder** to look in besides Downloads, the Desktop and the other
+  usual places.
+- Verified recognition of build output for the ecosystems above, with what each
+  cleanup costs: another compile, a download, or nothing. See
+  [what Scuttle recognises](docs/detection.md).
+- Output from another Rust version is told apart inside a `target` folder made by
+  Cargo 1.100 or later. The older layout is offered as a whole, because its files
+  cannot be separated safely.
+- Shared `target` folders, wherever Cargo's configuration puts them, count for
+  all the projects that build into them.
+- Package caches of npm, Yarn, pip, NuGet, Cargo, Gradle, Go, CocoaPods,
+  Playwright and Puppeteer. Stores that must not be changed from outside (pnpm,
+  uv, Maven's local repository, NuGet's packages) are pointed out together with
+  the tool's own command for them.
+- GOG and Ubisoft beside Steam and Epic, shader caches filed under their game,
+  interrupted downloads, and old launcher logs. If a library is on a drive that
+  isn't connected or its records make no sense, Scuttle says it doesn't know.
+- Archives you already unpacked, confirmed by comparing checksums.
+- Temporary files, logs, crash reports and updates that were never installed.
+- **Keep** a single finding or **ignore a project**. Scuttle asks again only when
+  there is a new reason. Everything you decided is listed under **Kept and
+  ignored**, and can be taken back there.
+- Sorting by space, certainty, last use, name, kind and drive, and a notice above
+  the findings when a look was not complete.
+- **Undo** right after a cleanup, and a preview before anything is removed for
+  good. What goes back is on the list of findings again.
+- **History** in the Drawer: what went in, came back, was removed or expired.
+
+### Changed
+
+- **Projects are part of every rummage.** This used to be opt-in. Scuttle reads
+  the small files that say what a project is, never your source code, and runs
+  nothing. Switch it off with *Look in my projects*.
+- Background checks look at projects as well, on one thread.
+- Sizes are what files take up on the disk. Hard links are counted once, and so
+  are cloned files on macOS. Files that are only in the cloud are never
+  downloaded to look at them.
+- Everything is checked once more right before it moves: what it is, whether
+  anything in it changed, whether its app is installed after all, whether a
+  program is using it. What changed is left alone, with the reason, and **Look
+  again** brings it up to date without another rummage.
+- Whether something is in use is asked per project. Compilers busy elsewhere,
+  open editors, coding agents and their MCP servers do not hold a cleanup up; a
+  build, a development server or a debugger in the project does.
+- `scuttle --dry-run` and the dry run in Settings show what a rummage would show,
+  with the same settings. `--developer-debris` looks in projects even if that is
+  switched off.
+- Scans use all of a folder's measurements for every question about it. Two
+  million files take about ten seconds on a recent Mac, in under 30 MB.
+- Settings, history and what is in the Drawer carry over.
+- Building Scuttle needs Rust 1.97 and Node 22.22.2, 24.15 or 26. The systems it
+  runs on are the same as before.
+- React 19.3, Vite 8, Vitest 5, TypeScript 6, ESLint 10 and current versions of
+  Tauri and the Rust libraries.
+
+### Fixed
+
+- Whole folders on another drive can be moved. They no longer have to fit on the
+  system drive.
+- One folder that cannot be looked at no longer stops the whole rummage. A
+  Downloads folder that is a link to another drive did that, and so did Steam in
+  its usual place on Windows. Links to moved folders are followed, and whatever
+  is left out is named above the findings.
+- Leftovers in game libraries inside `Program Files` are found. A game installed
+  through a link to another drive is not taken for a leftover.
+- A folder that another drive is mounted in stays where it is. Moving it took
+  the drive along.
+- A copy of Scuttle started from Downloads protected everything beside it.
+- A damaged database no longer keeps Scuttle from starting. It is set aside, and
+  what the Drawers on built-in drives hold is listed again.
+- An interrupted permanent removal is finished or reported, and never shown as
+  something that can still be put back whole.
+- Two findings about the same folder no longer count the same space twice, and
+  after a cleanup what surrounds the things that went shows its new size.
+- The dry run sorted findings by a different rule than the findings screen, and
+  left out that a look was not complete.
+- On macOS 10.15 the page behind a dialog was not dimmed.
+- Organizing said that some locations could not be checked when Desktop,
+  Downloads or Documents simply does not exist.
+
+### Security
+
+- Updated every dependency with a known advisory. `npm audit` and `cargo audit`
+  now run every week and with each change to a lockfile.
+- What is protected stays protected when it is reached by another name: through a
+  link, or as `/Volumes/Macintosh HD/…`. Backups of phones, Time Machine and File
+  History are recognised on every drive.
+
+### Known limitations
+
+- Tried by hand on macOS only. Windows builds and tests run in CI.
+- EA, Battle.net and Xbox libraries are not read, so Scuttle says nothing about
+  their games. Only `.zip` archives are compared with what was unpacked.
+- The dependency cache preview still removes nothing.
+- After a damaged database, a Drawer on a drive that can be unplugged is not
+  listed again by itself. Its files are in `.scuttle-drawer`, with notes.
+
 ## [0.2.0] - 2026-10-10
 
 **Give things a home.**
@@ -310,7 +443,7 @@ be undone.
 
 - Releases are **not signed with an Apple Developer ID and not notarized** on
   macOS, and the Windows installer is **unsigned**. Both operating systems will
-  warn you the first time; [the README](README.md#installing) explains what you
+  warn you the first time; [the guide](docs/installing.md) explains what you
   will see and what to do about it.
 - **Linux is not supported.** The platform layer compiles as a stub that knows
   about nothing, so a rummage there would find almost nothing and misjudge what

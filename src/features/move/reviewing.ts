@@ -6,19 +6,24 @@
  * and nothing calls a download junk or an old file unused.
  */
 
-import type { CautionKind, Impact, MovePlan, PlannedItem } from '@/lib/types'
+import { count } from '@/lib/format'
+import type { CautionKind, Impact, MovePlan, MoveRequest, PlannedItem } from '@/lib/types'
 
 /** What the move takes, as a person would check it. */
 export function shapeLine(item: PlannedItem): string {
   switch (item.shape) {
     case 'file':
-      return 'One file'
+      return 'One file.'
     case 'folder':
-      if (item.contains === null) return 'A whole folder, with everything in it'
-      if (item.contains === 0) return 'A whole folder (empty)'
-      return `A whole folder, with ${count(item.contains, 'thing')} in it`
+      if (item.contains === null) return 'A whole folder, with everything in it.'
+      if (item.contains === 0) return 'A whole folder, which is empty.'
+      return `A whole folder, with ${count(item.contains, 'thing')} in it.`
     case 'files_inside':
       return 'The files Scuttle reviewed inside this folder. The folder itself stays.'
+    case 'pieces':
+      return item.contains === 1
+        ? 'One piece of this folder. The folder itself stays.'
+        : `${count(item.contains ?? item.pieces.length, 'piece')} of this folder. The folder itself stays.`
   }
 }
 
@@ -31,19 +36,22 @@ export const IMPACT_WORDS: Record<Impact, string> = {
   application_install: 'Part of an application',
 }
 
-/** Short labels for the acknowledgement checkboxes. */
-export const CAUTION_LABEL: Record<CautionKind, string> = {
-  recently_changed: 'Changed recently',
-  may_be_your_work: 'May be your work',
-  in_use: 'In use',
-  application_data: 'Application data',
-  breaks_application: 'Will likely break an application',
-  uncertain: 'Scuttle is unsure',
-}
-
 /** Every caution in the plan is acknowledged, and something can move. */
 export function canConfirm(plan: MovePlan, acknowledged: ReadonlySet<CautionKind>): boolean {
   return plan.ready > 0 && plan.cautions.every((c) => acknowledged.has(c.kind))
+}
+
+/** What another look could change the answer for. */
+export function worthAnotherLook(plan: MovePlan): string[] {
+  return [...new Set(plan.items.filter((i) => i.look_again).map((i) => i.finding_id))]
+}
+
+/** The same request without what is not on the list any more. Null when that was all of it. */
+export function without(request: MoveRequest, gone: string[]): MoveRequest | null {
+  if (request.kind === 'confident') return request
+  if (request.kind !== 'selection') return gone.includes(request.id) ? null : request
+  const ids = request.ids.filter((id) => !gone.includes(id))
+  return ids.length > 0 ? { ...request, ids } : null
 }
 
 /**
@@ -63,18 +71,24 @@ export function confirmLabel(plan: MovePlan): string {
 export function restoreLines(plan: MovePlan): string[] {
   const ready = plan.items.filter((i) => i.status === 'ready')
   const lines = [
-    'Nothing is deleted. You can put anything back from the Drawer, to where it was. ' +
-      'If something new is there by then, Scuttle puts it beside it as “(restored)” and never ' +
-      'overwrites.',
+    'Nothing is deleted, so nothing is freed yet. It goes on taking up space until you remove it ' +
+      'from the Drawer for good.',
+    'Until then you can put anything back where it was. If something new is there by then, ' +
+      'Scuttle puts it beside it as “(restored)” and never overwrites.',
   ]
   const kept = ready.filter((i) => i.kept_until_removed).length
   const expiring = ready.length - kept
   if (kept > 0 && expiring === 0) {
-    lines.push('It stays in the Drawer until you remove it. It never expires by itself.')
-  } else if (kept === 0 && expiring > 0) {
     lines.push(
-      `It can be rebuilt or fetched again, so the Drawer lets it go after ${plan.retention_days} ` +
-        'days unless you restore it first.',
+      kept === 1
+        ? 'It stays in the Drawer until you remove it. It never expires by itself.'
+        : 'They stay in the Drawer until you remove them. They never expire by themselves.',
+    )
+  } else if (kept === 0 && expiring > 0) {
+    const [what, them] = expiring === 1 ? ['It', 'it'] : ['All of them', 'them']
+    lines.push(
+      `${what} can be rebuilt or fetched again, so the Drawer lets ${them} go after ` +
+        `${plan.retention_days} days unless you restore ${them} first.`,
     )
   } else if (kept > 0) {
     const stay = kept === 1 ? 'One item stays' : `${count(kept, 'item')} stay`
@@ -91,8 +105,4 @@ export function restoreLines(plan: MovePlan): string[] {
     )
   }
   return lines
-}
-
-function count(n: number, noun: string): string {
-  return `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`
 }

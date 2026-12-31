@@ -6,24 +6,24 @@ import { isScuttleError, type DryRunReport, type DryRunRow } from '@/lib/types'
 import styles from './DryRun.module.css'
 
 /**
- * Developer mode: classify everything, change nothing.
+ * Classify everything, change nothing.
  *
- * Like dependency cache preview, this shows full filesystem paths because
- * you explicitly asked what the detectors would do on
- * *this* machine. It is the tool for answering "why did it say that" without
- * having to trust a screenshot.
+ * It looks where a rummage would and sorts what it finds the same way. Like
+ * dependency cache preview, this shows full filesystem paths because you
+ * explicitly asked what the detectors would do on *this* machine. It is the
+ * tool for answering "why did it say that" without having to trust a
+ * screenshot.
  */
 export function DryRun() {
   const [report, setReport] = useState<DryRunReport | null>(null)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [developerDebris, setDeveloperDebris] = useState(false)
 
   const run = async () => {
     setRunning(true)
     setError(null)
     try {
-      setReport(await api.dryRun({ includeDeveloperDebris: developerDebris }))
+      setReport(await api.dryRun())
     } catch (caught) {
       setError(isScuttleError(caught) ? caught.message : String(caught))
     } finally {
@@ -37,14 +37,6 @@ export function DryRun() {
         <button className={styles.run} onClick={() => void run()} disabled={running}>
           {running ? 'Rummaging…' : 'Run a dry run'}
         </button>
-        <label className={styles.status}>
-          <input
-            type="checkbox"
-            checked={developerDebris}
-            onChange={(event) => setDeveloperDebris(event.target.checked)}
-          />{' '}
-          include developer debris
-        </label>
         <span className={styles.status}>
           Nothing is modified. Full paths are shown.
         </span>
@@ -54,9 +46,9 @@ export function DryRun() {
 
       {report && (
         <div className={styles.report}>
-          <Group title="Would quarantine" rows={report.would_quarantine} />
-          <Group title="Would put in front of you" rows={report.would_review} />
-          <Group title="Would only point at" rows={report.would_surface} />
+          <Group title="Recommended" rows={report.recommended} />
+          <Group title="Review" rows={report.review} />
+          <Group title="Protected" rows={report.protected} />
 
           {report.dependency_caches && <section className={styles.group}>
             <h4 className={styles.groupTitle}>Dependency cache preview</h4>
@@ -91,7 +83,7 @@ function Group({ title, rows }: { title: string; rows: DryRunRow[] }) {
         {title}: {rows.length}
       </h4>
       {rows.slice(0, 40).map((row) => (
-        <div key={row.path} className={styles.row}>
+        <div key={`${row.path} ${row.display_name}`} className={styles.row}>
           <div className={styles.rowHead}>
             <span>{row.display_name}</span>
             <span>({row.size_human})</span>
@@ -111,6 +103,7 @@ function Group({ title, rows }: { title: string; rows: DryRunRow[] }) {
               ✗ {reason}
             </div>
           ))}
+          {row.cost && <div className={styles.rowPath}>→ {row.cost}</div>}
         </div>
       ))}
       {rows.length > 40 && <div className={styles.rowPath}>… and {rows.length - 40} more</div>}

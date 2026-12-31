@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { useStore, type SettingsChange } from '@/app/store'
 import { api } from '@/lib/ipc'
-import { bytes, shortPath } from '@/lib/format'
+import { bytes, capital, shortPath } from '@/lib/format'
 import { platform } from '@/lib/platform'
 import {
   CHECKS_HINT,
@@ -58,7 +58,7 @@ export function Settings() {
     pauseBackground,
     setLaunchAtLogin,
   } = useStore()
-  const [roots, setRoots] = useState<RootDescription[]>([])
+  const [usual, setUsual] = useState<RootDescription[] | null>(null)
   const [developerRoots, setDeveloperRoots] = useState<string[]>([])
   const [developerRootsFailed, setDeveloperRootsFailed] = useState(false)
   const [ignored, setIgnored] = useState<IgnoredEntry[] | null>(null)
@@ -82,7 +82,7 @@ export function Settings() {
 
   const loadRoots = useCallback(() => {
     void api.suggestedRoots()
-      .then((next) => { setRoots(next); setRootsFailed(false) })
+      .then((next) => { setUsual(next); setRootsFailed(false) })
       .catch(() => setRootsFailed(true))
   }, [])
 
@@ -112,6 +112,8 @@ export function Settings() {
     return ok
   }
 
+  const roots = usual ?? []
+
   // An empty list means "everywhere the platform suggests", which is what the
   // backend does too — so an unchecked box is stored by omission.
   const looksHere = (path: string) =>
@@ -130,6 +132,38 @@ export function Settings() {
       }
       return { scan_roots: next.length === roots.length && roots.every((root) => next.includes(root.path)) ? [] : next }
     })
+  }
+
+  // Folders of somebody's own, and any that used to be a usual place.
+  const isUsual = (path: string) => roots.some((root) => root.path === path)
+  const added = [
+    ...(usual ? settings.scan_roots.filter((path) => !isUsual(path)) : []),
+    ...settings.added_roots,
+  ]
+
+  const addPlace = (path: string) => {
+    if (isUsual(path)) {
+      if (!looksHere(path)) togglePlace(path)
+      return
+    }
+    void patch((latest) => ({ added_roots: [...new Set([...latest.added_roots, path])] }))
+  }
+
+  const removePlace = (path: string) => {
+    void patch((latest) => {
+      const chosen = latest.scan_roots.filter((existing) => existing !== path)
+      if (latest.scan_roots.length > 0 && chosen.length === 0) {
+        say('Scuttle needs somewhere to look.', { tone: 'warn' })
+        return {}
+      }
+      return { scan_roots: chosen, added_roots: latest.added_roots.filter((existing) => existing !== path) }
+    })
+  }
+
+  const pickFolder = (then: (path: string) => void) => {
+    void api.chooseFolder()
+      .then((path) => { if (path) then(path) })
+      .catch(() => say('Could not open the folder picker.', { tone: 'warn' }))
   }
 
   return (
@@ -160,6 +194,10 @@ export function Settings() {
                   />
                 ))}
               </ul>
+              <Folders paths={added} onRemove={removePlace} />
+              <div className={styles.folderActions}>
+                <button className={styles.link} onClick={() => pickFolder(addPlace)}>Add another folder</button>
+              </div>
               {rootsFailed && (
                 <p className={styles.trouble} role="alert">
                   Could not load scan folders.{' '}
@@ -168,27 +206,25 @@ export function Settings() {
               )}
             </section>
 
-            <DependencyCaches settings={settings} patch={patch} commonProjects={developerRoots} />
-
             <section className={styles.group}>
-              <h3 className={styles.groupTitle}>What Scuttle looks for</h3>
+              <h3 className={styles.groupTitle}>Your projects</h3>
               <p className={styles.groupNote}>Applies to the next rummage.</p>
 
               <Toggle
-                label="Developer build artefacts"
+                label="Look in my projects"
                 hint={
-                  'Finds build output and dependency folders in your projects. Verified stale ' +
-                  'output is suggested for review. You choose what moves to the recoverable drawer.'
+                  'Finds builds, caches, installed packages and what coding agents left behind. ' +
+                  'Source, settings, prompts and anything Git tracks are never part of it.'
                 }
-                checked={settings.include_developer_debris}
-                onChange={(value) => void patch({ include_developer_debris: value })}
+                checked={settings.look_in_projects}
+                onChange={(value) => void patch({ look_in_projects: value })}
               />
 
-              {settings.include_developer_debris && (
+              {settings.look_in_projects && (
                 <>
                   <Choice
-                    label="Suggest build output after"
-                    hint="Both the project and its output must be unchanged this long. A later build may take longer. Moving output to the drawer does not free space until it is removed."
+                    label="Recommend a build once it is unused for"
+                    hint="Counted for each build on its own, so an old one is found even in a project you work on every day. Installed packages wait until the whole project is quiet. A build that goes takes longer the next time."
                     options={[14, 30, 60].map((days) => ({ value: days, label: `${days} days` }))}
                     current={settings.developer_stale_days}
                     onPick={(days) => void patch({ developer_stale_days: days as 14 | 30 | 60 })}
@@ -196,37 +232,31 @@ export function Settings() {
                   <div className={styles.developerPlaces}>
                     <h4 className={styles.groupTitle}>Project folders</h4>
                     <p className={styles.groupNote}>
-                      These additional folders are checked only for developer debris.
-                      {settings.developer_roots.length === 0 && ' Using common workspace locations.'}
+                      Where your projects are, on any drive. These are only looked through for
+                      projects.
+                      {settings.developer_roots.length === 0 && ' Using the usual places, found by themselves.'}
                     </p>
                     {developerRootsFailed && <p role="alert">Could not discover common project folders. You can still add a folder.</p>}
-                    <ul className={styles.places}>
-                      {(settings.developer_roots.length ? settings.developer_roots : developerRoots).map((path) => (
-                        <li key={path} className={styles.developerPlace}>
-                          <span className={styles.aboutPath} title={path}>{shortPath(path)}</span>
-                          <button className={styles.link} aria-label={`Remove ${path}`}
-                            onClick={() => void patch((latest) => {
-                              const current = latest.developer_roots.length ? latest.developer_roots : developerRoots
-                              if (current.length === 1) {
-                                say('Turn developer build artefacts off to stop checking project folders.', { tone: 'warn' })
-                                return {}
-                              }
-                              return { developer_roots: current.filter((root) => root !== path) }
-                            })}>Remove</button>
-                        </li>
-                      ))}
-                    </ul>
+                    <Folders
+                      paths={settings.developer_roots.length ? settings.developer_roots : developerRoots}
+                      onRemove={(path) => void patch((latest) => {
+                        const current = latest.developer_roots.length ? latest.developer_roots : developerRoots
+                        if (current.length === 1) {
+                          say('Turn off looking in projects to stop checking these folders.', { tone: 'warn' })
+                          return {}
+                        }
+                        return { developer_roots: current.filter((root) => root !== path) }
+                      })}
+                    />
                     {!settings.developer_roots.length && !developerRoots.length && !developerRootsFailed && (
                       <p className={styles.groupNote}>No common project folders found. Add one to look there.</p>
                     )}
-                    <div className={styles.developerActions}>
-                      <button className={styles.link} onClick={() => {
-                        void api.chooseDeveloperRoot().then((path) => {
-                          if (path) void patch((latest) => ({ developer_roots: [...new Set([
-                            ...(latest.developer_roots.length ? latest.developer_roots : developerRoots), path,
-                          ])] }))
-                        }).catch(() => say('Could not open the folder picker.', { tone: 'warn' }))
-                      }}>Add folder</button>
+                    <div className={styles.folderActions}>
+                      <button className={styles.link} onClick={() => pickFolder((path) => {
+                        void patch((latest) => ({ developer_roots: [...new Set([
+                          ...(latest.developer_roots.length ? latest.developer_roots : developerRoots), path,
+                        ])] }))
+                      })}>Add project folder</button>
                       {settings.developer_roots.length > 0 && (
                         <button className={styles.link} onClick={() => void patch({ developer_roots: [] })}>
                           Use common folders
@@ -237,6 +267,10 @@ export function Settings() {
                 </>
               )}
 
+            </section>
+
+            <section className={styles.group}>
+              <h3 className={styles.groupTitle}>Large files</h3>
               <Choice
                 label="Large files start at"
                 hint="Files this size or larger are listed for you to review. Being large is not a reason to remove something, and Scuttle never suggests it."
@@ -250,7 +284,7 @@ export function Settings() {
             </section>
 
             <section className={styles.group}>
-              <h3 className={styles.groupTitle}>The drawer</h3>
+              <h3 className={styles.groupTitle}>The Drawer</h3>
               <Choice
                 label="Let rebuildable things go after"
                 /*
@@ -271,6 +305,8 @@ export function Settings() {
                 onPick={(value) => void patch({ quarantine_retention_days: value })}
               />
             </section>
+
+            <DependencyCaches settings={settings} patch={patch} commonProjects={developerRoots} />
           </div>
 
           {/* Right: preferences and the tools around them. */}
@@ -283,7 +319,7 @@ export function Settings() {
                 label="Theme"
                 options={(['system', 'light', 'dark'] as const).map((mode) => ({
                   value: mode,
-                  label: mode[0]!.toUpperCase() + mode.slice(1),
+                  label: capital(mode),
                 }))}
                 current={settings.appearance}
                 onPick={(value) => void patch({ appearance: value })}
@@ -296,7 +332,7 @@ export function Settings() {
                  * not only the mascot — the settling heaps, the gauge, the
                  * drawer's tray. The old wording undersold it.
                  */
-                hint="Stops Scuttle's animations — the mascot, the settling piles, everything decorative. Your system's reduced-motion setting is always respected, whether this is on or not."
+                hint="Stops Scuttle's animations: the mascot, the settling heaps, everything decorative. Your system's reduced-motion setting is always respected, whether this is on or not."
                 checked={settings.reduced_motion === true}
                 onChange={(value) => void patch({ reduced_motion: value ? true : null })}
               />
@@ -369,7 +405,7 @@ export function Settings() {
                   <button
                     className={styles.link}
                     onClick={() => void api.revealQuarantineRoot().catch(() => {
-                      say('Could not open the drawer folder.', { tone: 'warn' })
+                      say('Could not open the Drawer folder.', { tone: 'warn' })
                     })}
                   >
                     Open folder
@@ -384,11 +420,28 @@ export function Settings() {
   )
 }
 
+/** Folders somebody chose, each with a way to take it off the list. */
+function Folders({ paths, onRemove }: { paths: string[]; onRemove: (path: string) => void }) {
+  if (paths.length === 0) return null
+  return (
+    <ul className={styles.places}>
+      {paths.map((path) => (
+        <li key={path} className={styles.folder}>
+          <span className={styles.aboutPath} title={path}>{shortPath(path)}</span>
+          <button className={styles.link} aria-label={`Remove ${path}`} onClick={() => onRemove(path)}>
+            Remove
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /**
- * One scan location.
+ * One of the usual places.
  *
  * The folder name leads and the path sits underneath in secondary text, so a
- * long path can no longer squeeze a two-word label like "Steam library" into
+ * long path cannot squeeze a two-word label like "Application support" into
  * two lines. The path is its own button: it expands to the full thing, which
  * makes it reachable by keyboard, and clicking it does not toggle the
  * checkbox next to it.

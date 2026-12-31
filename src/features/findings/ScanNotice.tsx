@@ -4,17 +4,20 @@ import { platform } from '@/lib/platform'
 import type { HiccupSummary } from '@/lib/types'
 import styles from './Findings.module.css'
 
-/** Counts are all the scan reports; offer guidance without inventing paths. */
-export function ScanNotice({ hiccups }: { hiccups: HiccupSummary }) {
+/** What was not looked at, and what could be done about it. */
+export function ScanNotice({ hiccups, incomplete = [] }: { hiccups: HiccupSummary; incomplete?: readonly string[] }) {
   const { go, rummage, scan, moving } = useStore()
   const [open, setOpen] = useState(false)
   const total = hiccups.permission_denied + hiccups.unreadable + hiccups.vanished
-  if (total === 0) return null
+  if (total === 0 && incomplete.length === 0) return null
 
   return (
     <div className={styles.notice}>
       <div className={styles.noticeSummary}>
-        <p><strong>{total} {total === 1 ? 'place' : 'places'} skipped.</strong> Some areas weren&rsquo;t checked.</p>
+        <p>
+          {total > 0 && <><strong>{total} {total === 1 ? 'place' : 'places'} skipped.</strong> Some areas weren&rsquo;t checked. </>}
+          {incomplete.length > 0 && <><strong>Not a complete look.</strong> {incomplete.map((what) => `${what}.`).join(' ')}</>}
+        </p>
         <button className={styles.noticeToggle} aria-expanded={open} aria-controls="scan-help" onClick={() => setOpen((value) => !value)}>
           {open ? 'Close help' : 'What can I do?'}
         </button>
@@ -43,7 +46,7 @@ export function ScanNotice({ hiccups }: { hiccups: HiccupSummary }) {
               </li>
             )}
           </ul>
-          <p className={styles.noticeLimit}>Scuttle reports counts, so it can&rsquo;t list the affected paths here. You can still review what it found.</p>
+          {total > 0 && <p className={styles.noticeLimit}>Scuttle reports counts, so it can&rsquo;t list the affected paths here. You can still review what it found.</p>}
           <div className={styles.noticeActions}>
             <button onClick={() => go({ name: 'settings' })}>Review scan folders →</button>
             <button disabled={scan.status === 'running' || moving} onClick={() => void rummage()}>Scan again</button>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import type { FindingResult, IssueGroup, MoveReport } from '@/lib/types'
-import { adviceFor, describeReport, diagnostics, technicalLine } from './phrasing'
+import type { FindingResult, IssueGroup, MoveReport, PutBack } from '@/lib/types'
+import { adviceFor, describeReport, describeReturn, diagnostics, technicalLine } from './phrasing'
 
 function issue(kind: IssueGroup['kind'], count: number, over: Partial<IssueGroup> = {}): IssueGroup {
   return {
@@ -57,14 +57,32 @@ describe('describeReport', () => {
   it('says what moved when everything did', () => {
     const r = report({}, [finding({ moved: 418 })])
     expect(describeReport(r)).toMatchObject({
-      headline: 'Moved 418 files into Drawer.',
+      headline: 'Moved 418 files to the Drawer.',
       tone: 'plain',
     })
   })
 
+  it('counts what was picked, not what happened to be inside it', () => {
+    const r = report({ moved_files: 3 }, [
+      finding({ unit: 'item', display_name: 'silakbo: debug build', moved: 1 }),
+      finding({ finding_id: 'f2', unit: 'pieces', display_name: 'silakbo: old caches', moved: 214 }),
+      finding({ finding_id: 'f3', unit: 'files', moved: 418 }),
+    ])
+    expect(describeReport(r).headline).toBe('Moved 3 things to the Drawer.')
+    const pieces = report({}, [finding({ unit: 'pieces', display_name: 'silakbo: old caches', moved: 214 })])
+    expect(describeReport(pieces).headline).toBe('Moved silakbo: old caches to the Drawer.')
+  })
+
+  it('says right away that moved is not freed', () => {
+    const r = report({ moved_bytes: 4 * 1024 ** 3 }, [finding({ unit: 'item', display_name: 'Chrome.dmg', moved: 1 })])
+    expect(describeReport(r).headline).toBe(
+      'Moved Chrome.dmg to the Drawer. Still taking up 4.00 GB there until you remove it for good.',
+    )
+  })
+
   it('names a single whole item rather than counting it', () => {
     const r = report({}, [finding({ unit: 'item', display_name: 'Chrome.dmg', moved: 1 })])
-    expect(describeReport(r).headline).toBe('Moved Chrome.dmg into Drawer.')
+    expect(describeReport(r).headline).toBe('Moved Chrome.dmg to the Drawer.')
   })
 
   it('says "in use" only when the failures were in-use failures', () => {
@@ -78,7 +96,7 @@ describe('describeReport', () => {
       }),
     ])
     expect(describeReport(r).headline).toBe(
-      'Moved 418 files into Drawer. Skipped 6 that were in use.',
+      'Moved 418 files to the Drawer. Skipped 6 that were in use.',
     )
   })
 
@@ -107,7 +125,7 @@ describe('describeReport', () => {
     ])
     const outcome = describeReport(r)
     expect(outcome.headline).toBe(
-      'Moved 20 files into Drawer. Some files changed since the scan. Review them again.',
+      'Moved 20 files to the Drawer. Some files changed since the scan. Review them again.',
     )
     expect(outcome.reviewIds).toEqual(['f1'])
   })
@@ -122,7 +140,7 @@ describe('describeReport', () => {
 
   it('never claims that space was freed', () => {
     const outcomes = [
-      report({}, [finding({ moved: 5 })]),
+      report({ moved_bytes: 1024 }, [finding({ moved: 5 })]),
       report({ outcome: 'partial' }, [finding({ moved: 5, issues: [issue('in_use', 1)] })]),
       report({ outcome: 'cancelled', remaining: 3, cancelled: true }, [finding({ moved: 5 })]),
     ]
@@ -134,7 +152,7 @@ describe('describeReport', () => {
   it('reports a stop honestly: what moved and what was left', () => {
     const r = report({ outcome: 'cancelled', remaining: 388, cancelled: true }, [finding({ moved: 12 })])
     expect(describeReport(r).headline).toBe(
-      'Stopped. Moved 12 files into Drawer; 388 left where they were.',
+      'Stopped. Moved 12 files to the Drawer; 388 left where they were.',
     )
     expect(
       describeReport(report({ outcome: 'cancelled', remaining: 5, cancelled: true }, [finding()])).headline,
@@ -143,7 +161,7 @@ describe('describeReport', () => {
 
   it('tells someone the drive is full, and only then', () => {
     const full = report({ outcome: 'partial' }, [finding({ moved: 3, issues: [issue('no_space', 7)] })])
-    expect(describeReport(full).headline).toContain("The drawer's drive is full")
+    expect(describeReport(full).headline).toContain("The Drawer's drive is full")
     const notFull = report({ outcome: 'partial' }, [finding({ moved: 3, issues: [issue('in_use', 7)] })])
     expect(describeReport(notFull).headline).not.toContain('full')
   })
@@ -205,5 +223,48 @@ describe('the details', () => {
     expect(text).toContain('os code: 32')
     expect(text).toContain('locked.bin')
     expect(text).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\//)
+  })
+})
+
+describe('what is said about putting things back', () => {
+  const back = (over: Partial<NonNullable<PutBack['outcome']>> = {}): PutBack => ({
+    id: 'q',
+    outcome: { path: '/x', renamed: false, restored: 1, remaining: 0, failed: [], ...over },
+    refusal: null,
+  })
+  const refused: PutBack = {
+    id: 'q',
+    outcome: null,
+    refusal: { code: 'refused', message: 'That item has already left the Drawer.' },
+  }
+
+  it('is short when all of it is back', () => {
+    expect(describeReturn([back()])).toEqual({ text: 'Back where it came from.', whole: true })
+    expect(describeReturn([back(), back()]).text).toBe('Both are back where they came from.')
+  })
+
+  it('mentions a new name', () => {
+    expect(describeReturn([back({ renamed: true })])).toEqual({
+      text: 'Something was already there, so it went back under a new name.',
+      whole: true,
+    })
+    expect(describeReturn([back({ renamed: true }), back(), back()]).text).toBe(
+      'All 3 are back where they came from. Something was already there for 1 of them, so that one has a new name.',
+    )
+  })
+
+  it('never calls it done when something stayed behind', () => {
+    expect(describeReturn([refused])).toEqual({ text: refused.refusal!.message, whole: false })
+    expect(describeReturn([back({ restored: 10, remaining: 1 })])).toEqual({
+      text: 'Put back 10 of 11. 1 could not go back and is still in the Drawer.',
+      whole: false,
+    })
+    expect(describeReturn([back(), refused, back()])).toEqual({
+      text: '2 of 3 put back. That item has already left the Drawer.',
+      whole: false,
+    })
+    expect(describeReturn([back(), back({ restored: 3, remaining: 9 })]).text).toBe(
+      '1 of 2 put back. Some of it could not go back and is still in the Drawer.',
+    )
   })
 })

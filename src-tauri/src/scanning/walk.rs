@@ -19,6 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 use crate::error::{Hiccup, HiccupKind};
+use crate::quarantine::fsx;
 use crate::safety::paths;
 use crate::safety::ProtectedPaths;
 
@@ -26,7 +27,11 @@ use crate::safety::ProtectedPaths;
 #[derive(Debug, Clone)]
 pub struct FileEntry {
     pub path: PathBuf,
+    /// How long it is, which is also what tells one version from another.
     pub size: u64,
+    /// What it takes up here: less than its length when it is sparse or
+    /// compressed, nothing when its contents are only in the cloud.
+    pub on_disk: u64,
     pub modified_unix: Option<i64>,
     pub accessed_unix: Option<i64>,
     pub created_unix: Option<i64>,
@@ -53,6 +58,7 @@ impl FileEntry {
             ext: paths::extension(path).unwrap_or_default(),
             path: path.to_path_buf(),
             size: bytes,
+            on_disk: bytes,
             modified_unix: Some(newest_unix),
             accessed_unix: None,
             created_unix: None,
@@ -60,6 +66,12 @@ impl FileEntry {
             depth: 1,
             opaque: false,
         }
+    }
+
+    /// It has a length and takes up nothing: a file a cloud drive has put away.
+    /// There is nothing to gain from it, and looking inside would fetch it.
+    pub fn is_put_away(&self) -> bool {
+        self.size > 0 && self.on_disk == 0
     }
 
     pub fn name_lower(&self) -> &str {
@@ -95,14 +107,31 @@ impl FileEntry {
 }
 
 /// Directories whose contents are never individually interesting. Reported as
-/// one object; not opened.
-const LEAF_DIRECTORIES: [&str; 6] = [
+/// one object; not opened. Projects are looked at by `workshop`, which knows
+/// what these are.
+const LEAF_DIRECTORIES: [&str; 22] = [
     "node_modules",
     ".git",
     ".hg",
     ".svn",
+    ".jj",
     "__pycache__",
     ".gradle",
+    ".kotlin",
+    ".cxx",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".angular",
+    ".parcel-cache",
+    ".turbo",
+    ".venv",
+    ".tox",
+    ".nox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".dart_tool",
 ];
 
 /// What the caller wants to do with each entry.
@@ -248,6 +277,11 @@ pub(crate) fn walk_with_skips<E, H, S>(
             ext: paths::extension(path).unwrap_or_default(),
             path: path.to_path_buf(),
             size: if is_dir { 0 } else { meta.len() },
+            on_disk: if is_dir {
+                0
+            } else {
+                meta.len().min(fsx::allocated(path, &meta))
+            },
             modified_unix: to_unix(meta.modified().ok()),
             accessed_unix: to_unix(meta.accessed().ok()),
             created_unix: to_unix(meta.created().ok()),
@@ -269,7 +303,7 @@ pub(crate) fn walk_with_skips<E, H, S>(
 
 fn is_leaf_directory(path: &Path) -> bool {
     let name = paths::file_name_lower(path);
-    LEAF_DIRECTORIES.contains(&name.as_str())
+    LEAF_DIRECTORIES.contains(&name.as_str()) || crate::workshop::discover::is_made_by_a_tool(path)
 }
 
 fn to_unix(t: Option<SystemTime>) -> Option<i64> {
@@ -301,7 +335,7 @@ pub fn measure_tree(
         |entry| {
             seen += 1;
             if !entry.is_dir {
-                bytes += entry.size;
+                bytes += entry.on_disk;
                 files += 1;
             }
             if seen >= max_entries {
@@ -322,6 +356,18 @@ pub fn measure_tree(
     );
 
     (bytes, files, complete.get())
+}
+
+/// What a file or folder takes up now, the way a scan adds it up. `None` when
+/// that could not be found out in full.
+pub fn measure_again(path: &Path, protected: &ProtectedPaths) -> Option<u64> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_dir() {
+        return Some(meta.len().min(fsx::allocated(path, &meta)));
+    }
+    let limit = super::snapshot::MAX_ENTRIES as usize;
+    let (bytes, _, complete) = measure_tree(path, protected, limit, &|| false);
+    complete.then_some(bytes)
 }
 
 #[cfg(test)]
@@ -631,6 +677,37 @@ mod tests {
         assert!(!complete);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_worth_what_it_takes_up_and_not_its_length() {
+        let t = Tree::new();
+        t.file("written.bin", 5_000);
+        fs::File::create(t.root().join("empty-inside.img"))
+            .unwrap()
+            .set_len(64 * 1024 * 1024)
+            .unwrap();
+        let mut seen = std::collections::HashMap::new();
+        walk(
+            &t.root(),
+            &open_table(),
+            &WalkOptions::default(),
+            |e| {
+                seen.insert(e.name.clone(), e);
+                Step::Continue
+            },
+            |_| {},
+        );
+        let written = &seen["written.bin"];
+        assert_eq!((written.size, written.on_disk), (5_000, 5_000));
+        assert!(!written.is_put_away());
+        // This is also what a file whose contents are only in the cloud is.
+        let hollow = &seen["empty-inside.img"];
+        assert_eq!(hollow.size, 64 * 1024 * 1024);
+        assert!(hollow.on_disk < 1024 * 1024);
+        assert_eq!(hollow.is_put_away(), hollow.on_disk == 0);
+        assert!(measure_tree(&t.root(), &open_table(), 100, &never()).0 < 1024 * 1024);
+    }
+
     #[test]
     fn age_falls_back_to_modification_when_atime_is_missing() {
         let e = FileEntry {
@@ -638,6 +715,7 @@ mod tests {
             ext: String::new(),
             path: "/x".into(),
             size: 0,
+            on_disk: 0,
             modified_unix: Some(1_000_000),
             accessed_unix: None,
             created_unix: None,
@@ -657,6 +735,7 @@ mod tests {
             ext: String::new(),
             path: "/x".into(),
             size: 0,
+            on_disk: 0,
             modified_unix: Some(1_000_000),
             accessed_unix: Some(1_000_000 + 86_400 * 9),
             created_unix: None,

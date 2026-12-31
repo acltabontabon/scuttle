@@ -110,8 +110,8 @@ export function Space() {
   // Whatever the named areas did not account for. Shown, not hidden: a chart
   // that silently adds up to less than the disk is a chart that is lying.
   const unaccounted = Math.max(0, space.volume_used - measured)
-  // `??` would let a zero through and divide by it.
-  const largestTally = space.worth_checking[0]?.bytes || 1
+  // Not always the first: what could be freed comes before what is only large.
+  const largestTally = Math.max(1, ...space.worth_checking.map((tally) => tally.bytes))
   const anyIncomplete = space.areas.some((area) => !area.complete)
 
   // The core writes the summary as a headline and a qualifying sentence,
@@ -215,7 +215,7 @@ export function Space() {
           )}
         </ul>
 
-        <section className={styles.section}>
+        <section>
           <h3 className={styles.sectionTitle}>Things Scuttle thinks are worth checking</h3>
           {space.worth_checking.length === 0 ? (
             <p className={styles.sectionNote}>
@@ -226,16 +226,15 @@ export function Space() {
           ) : (
             <>
               <p className={styles.sectionNote}>
-From the last rummage, and the same figures the piles show: what you could
-                free by acting on everything in each one, keeping a copy of anything
-                duplicated.
+                From the last rummage, and the same figures the findings show: what you could free
+                by acting on everything of each kind, keeping a copy of anything duplicated.
               </p>
               <ul className={styles.tallies}>
                 {space.worth_checking.map((tally) => (
                   <li key={tally.category}>
                     <button
                       className={styles.tally}
-                      onClick={() => go({ name: 'pile', category: tally.category })}
+                      onClick={() => go({ name: 'findings', category: tally.category })}
                     >
                       <span className={styles.tallyLabel}>{tally.label}</span>
                       <span className={styles.tallyBar}>

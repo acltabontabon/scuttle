@@ -52,7 +52,7 @@ export function MoveIndicator() {
         onClick={() => setMoveDetailsOpen(!moveDetailsOpen)}
         aria-expanded={moveDetailsOpen}
         aria-haspopup="dialog"
-        aria-label={moving ? `Moving into the drawer. ${text}. Show details` : `Last move: ${text}. Show details`}
+        aria-label={moving ? `Moving to the Drawer. ${text}. Show details` : `Last move: ${text}. Show details`}
       >
         <svg className={styles.ring} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" data-mode={mode}>
           <circle cx="8" cy="8" r={RADIUS} className={styles.ringBed} />

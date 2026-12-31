@@ -9,11 +9,15 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::safety::paths;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryKind {
     Steam,
     Epic,
+    Gog,
+    Ubisoft,
 }
 
 impl LibraryKind {
@@ -21,16 +25,20 @@ impl LibraryKind {
         match self {
             LibraryKind::Steam => "Steam",
             LibraryKind::Epic => "Epic Games",
+            LibraryKind::Gog => "GOG",
+            LibraryKind::Ubisoft => "Ubisoft Connect",
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GameInstall {
     pub name: String,
     /// Steam appid or Epic catalog item id.
     pub id: String,
     pub install_dir: Option<PathBuf>,
+    /// Being installed, updated or moved, or waiting to be.
+    pub unfinished: bool,
 }
 
 /// One launcher's view of the machine: where its games live and which of them
@@ -42,13 +50,115 @@ pub struct GameLibrary {
     pub root: PathBuf,
     /// Directories the launcher installs games into.
     pub install_roots: Vec<PathBuf>,
-    /// Directories holding launcher-generated data (shader caches, depot
-    /// downloads) that belong to titles rather than to the launcher itself.
-    pub generated_roots: Vec<PathBuf>,
     pub installed: Vec<GameInstall>,
+    /// What could not be read, in words for a person. While there is anything
+    /// here, a game missing from `installed` may be installed all the same.
+    pub gaps: Vec<String>,
 }
 
 impl GameLibrary {
+    /// What a launcher says is installed, for the ones that keep a plain list.
+    pub fn from_records(kind: LibraryKind, root: PathBuf, installed: Vec<GameInstall>) -> Self {
+        let mut library = GameLibrary {
+            kind,
+            root,
+            install_roots: Vec::new(),
+            installed,
+            gaps: Vec::new(),
+        };
+        for game in &library.installed {
+            let Some(dir) = &game.install_dir else {
+                continue;
+            };
+            if let Some(parent) = dir.parent().filter(|p| p.parent().is_some()) {
+                if !library.install_roots.iter().any(|r| r == parent) {
+                    library.install_roots.push(parent.to_path_buf());
+                }
+            }
+            if !dir.exists() {
+                library.gaps.push(format!(
+                    "{} says {} is installed, but its folder is not there right now",
+                    kind.label(),
+                    game.name
+                ));
+            }
+        }
+        library
+    }
+
+    /// The library where it really is. People move one to a bigger drive and
+    /// leave a link behind: the launcher goes on using the old name, and it
+    /// must not look as if the same game were in two places.
+    pub fn settled(mut self, home: &Path) -> Self {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for root in &self.install_roots {
+            let settled = match (self.kind, root.parent(), root.file_name()) {
+                // `common` belongs together with what is next to it.
+                (LibraryKind::Steam, Some(steamapps), Some(common)) => {
+                    paths::elsewhere(steamapps, home).map(|place| place.join(common))
+                }
+                _ => paths::elsewhere(root, home),
+            };
+            let settled = settled.unwrap_or_else(|| root.clone());
+            if !roots.iter().any(|known| paths::same(known, &settled)) {
+                roots.push(settled);
+            }
+        }
+        self.install_roots = roots;
+        // An installed game is one by either name.
+        let again: Vec<GameInstall> = self
+            .installed
+            .iter()
+            .filter_map(|game| {
+                let place = paths::elsewhere(game.install_dir.as_ref()?, home)?;
+                Some(GameInstall {
+                    install_dir: Some(place),
+                    ..game.clone()
+                })
+            })
+            .collect();
+        self.installed.extend(again);
+        self
+    }
+
+    /// The folders that are the launcher's own, with everything it keeps in
+    /// them: for Steam `steamapps`, where `common` is only one of several.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.install_roots
+            .iter()
+            .map(|root| match (self.kind, root.parent()) {
+                (LibraryKind::Steam, Some(steamapps)) => steamapps.to_path_buf(),
+                _ => root.clone(),
+            })
+            .collect()
+    }
+
+    /// Does an installed game live in, or around, this folder?
+    pub fn owns(&self, folder: &Path) -> bool {
+        self.installed.iter().any(|game| {
+            game.install_dir
+                .as_ref()
+                .is_some_and(|dir| paths::is_within(dir, folder) || paths::is_within(folder, dir))
+        }) || (self
+            .install_roots
+            .iter()
+            .any(|root| folder.parent() == Some(root))
+            && folder
+                .file_name()
+                .is_some_and(|name| self.has_install_dir(&name.to_string_lossy())))
+    }
+
+    /// Is the launcher in the middle of something with this game?
+    pub fn is_unfinished(&self, id: &str) -> bool {
+        self.installed.iter().any(|g| g.id == id && g.unfinished)
+    }
+
+    pub fn is_unfinished_at(&self, folder: &Path) -> bool {
+        self.installed
+            .iter()
+            .any(|g| g.unfinished && g.install_dir.as_deref() == Some(folder))
+    }
+
     /// Is a title with this folder name currently installed?
     pub fn has_install_dir(&self, folder_name: &str) -> bool {
         let needle = super::apps::normalize_name(folder_name);
@@ -79,31 +189,46 @@ pub fn read_steam_library(steam_root: &Path) -> Option<GameLibrary> {
     }
 
     // Steam can spread games over several volumes; libraryfolders.vdf is the
-    // index. If it is missing or unreadable we still know about the default.
+    // index. If it is missing or unreadable we still know about the default,
+    // and that we do not know about the rest.
     let mut library_paths = vec![steam_root.to_path_buf()];
-    if let Ok(text) = std::fs::read_to_string(steamapps.join("libraryfolders.vdf")) {
-        for (key, value) in vdf::pairs(&text) {
-            if key == "path" {
-                let p = PathBuf::from(value);
-                if p.is_dir() && !library_paths.contains(&p) {
-                    library_paths.push(p);
+    let mut gaps = Vec::new();
+    match std::fs::read_to_string(steamapps.join("libraryfolders.vdf")) {
+        Ok(text) => {
+            let listed: Vec<PathBuf> = vdf::pairs(&text)
+                .into_iter()
+                .filter(|(key, _)| key == "path")
+                .map(|(_, value)| PathBuf::from(value))
+                .collect();
+            if listed.is_empty() {
+                gaps.push("Steam's list of its libraries makes no sense".to_string());
+            }
+            for path in listed {
+                if !path.join("steamapps").is_dir() {
+                    gaps.push(format!(
+                        "The Steam library at {} is not there right now",
+                        path.display()
+                    ));
+                } else if !library_paths.iter().any(|known| paths::same(known, &path)) {
+                    library_paths.push(path);
                 }
             }
         }
+        Err(_) => gaps.push("Steam's list of its libraries could not be read".to_string()),
     }
 
-    let mut installed = Vec::new();
+    let mut installed: Vec<GameInstall> = Vec::new();
     let mut install_roots = Vec::new();
-    let mut generated_roots = Vec::new();
 
     for library in &library_paths {
         let apps_dir = library.join("steamapps");
         install_roots.push(apps_dir.join("common"));
-        for generated in ["shadercache", "downloading", "temp", "compatdata"] {
-            generated_roots.push(apps_dir.join(generated));
-        }
 
         let Ok(entries) = std::fs::read_dir(&apps_dir) else {
+            gaps.push(format!(
+                "The Steam library at {} could not be read",
+                library.display()
+            ));
             continue;
         };
         for entry in entries.flatten() {
@@ -115,11 +240,23 @@ pub fn read_steam_library(steam_root: &Path) -> Option<GameLibrary> {
             if !(name.starts_with("appmanifest_") && name.ends_with(".acf")) {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if let Some(game) = parse_app_manifest(&text, &apps_dir.join("common")) {
-                installed.push(game);
+            let game = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| parse_app_manifest(&text, &apps_dir.join("common")));
+            match game {
+                // A game whose folder is missing may have had it renamed, and
+                // then a folder nobody claims may be that game.
+                Some(game) if game.install_dir.as_ref().is_some_and(|dir| !dir.exists()) => {
+                    if !game.unfinished {
+                        gaps.push(format!(
+                            "Steam says {} is installed, but its folder is not there",
+                            game.name
+                        ));
+                    }
+                    installed.push(game);
+                }
+                Some(game) => installed.push(game),
+                None => gaps.push(format!("Steam's record {name} could not be read")),
             }
         }
     }
@@ -128,8 +265,8 @@ pub fn read_steam_library(steam_root: &Path) -> Option<GameLibrary> {
         kind: LibraryKind::Steam,
         root: steam_root.to_path_buf(),
         install_roots,
-        generated_roots,
         installed,
+        gaps,
     })
 }
 
@@ -146,11 +283,15 @@ pub fn parse_app_manifest(text: &str, common_dir: &Path) -> Option<GameInstall> 
         .cloned()
         .or_else(|| fields.get("installdir").cloned())?;
     let install_dir = fields.get("installdir").map(|d| common_dir.join(d));
+    // 4 is "fully installed" and nothing else; every other bit is something
+    // Steam still means to do.
+    let unfinished = fields.get("stateflags").is_some_and(|flags| flags != "4");
 
     Some(GameInstall {
         name,
         id,
         install_dir,
+        unfinished,
     })
 }
 
@@ -209,36 +350,27 @@ pub fn read_epic_library(manifest_dir: &Path, root: &Path) -> Option<GameLibrary
         return None;
     }
     let mut installed = Vec::new();
-    let mut install_roots = Vec::new();
-
+    let mut unreadable = 0;
     for entry in std::fs::read_dir(manifest_dir).ok()?.flatten() {
         let path = entry.path();
         if path.extension().map(|e| e != "item").unwrap_or(true) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        if let Some(game) = parse_epic_manifest(&text) {
-            if let Some(dir) = &game.install_dir {
-                if let Some(parent) = dir.parent() {
-                    let parent = parent.to_path_buf();
-                    if !install_roots.contains(&parent) {
-                        install_roots.push(parent);
-                    }
-                }
-            }
-            installed.push(game);
+        match std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| parse_epic_manifest(&text))
+        {
+            Some(game) => installed.push(game),
+            None => unreadable += 1,
         }
     }
-
-    Some(GameLibrary {
-        kind: LibraryKind::Epic,
-        root: root.to_path_buf(),
-        install_roots,
-        generated_roots: Vec::new(),
-        installed,
-    })
+    let mut library = GameLibrary::from_records(LibraryKind::Epic, root.to_path_buf(), installed);
+    if unreadable > 0 {
+        library.gaps.push(format!(
+            "{unreadable} of Epic's install records could not be read"
+        ));
+    }
+    Some(library)
 }
 
 pub fn parse_epic_manifest(text: &str) -> Option<GameInstall> {
@@ -262,6 +394,10 @@ pub fn parse_epic_manifest(text: &str) -> Option<GameInstall> {
         name,
         id,
         install_dir,
+        unfinished: value
+            .get("bIsIncompleteInstall")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     })
 }
 
@@ -368,10 +504,10 @@ mod tests {
             kind: LibraryKind::Steam,
             root: PathBuf::from("/steam"),
             install_roots: vec![],
-            generated_roots: vec![],
             installed: vec![
                 parse_app_manifest(MANIFEST, Path::new("/steam/steamapps/common")).unwrap(),
             ],
+            gaps: vec![],
         };
         assert!(library.has_install_dir("Cyberpunk 2077"));
         assert!(library.has_install_dir("cyberpunk2077"));
@@ -395,9 +531,66 @@ mod tests {
         let library = read_steam_library(tmp.path()).unwrap();
         assert_eq!(library.installed.len(), 1);
         assert!(library.has_install_dir("Cyberpunk 2077"));
-        assert!(library
-            .generated_roots
-            .iter()
-            .any(|p| p.ends_with("shadercache")));
+        assert!(
+            !library.gaps.is_empty(),
+            "there is no list of libraries here"
+        );
+    }
+
+    #[test]
+    fn whatever_cannot_be_read_is_admitted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps = tmp.path().join("steamapps");
+        std::fs::create_dir_all(apps.join("common/Cyberpunk 2077")).unwrap();
+        std::fs::write(apps.join("appmanifest_1091500.acf"), MANIFEST).unwrap();
+        let list = |paths: &[&Path]| {
+            let lines: String = paths
+                .iter()
+                .map(|p| {
+                    format!(
+                        "\"path\" \"{}\"\n",
+                        p.display().to_string().replace('\\', "\\\\")
+                    )
+                })
+                .collect();
+            std::fs::write(apps.join("libraryfolders.vdf"), lines).unwrap();
+            read_steam_library(tmp.path()).unwrap()
+        };
+        assert_eq!(list(&[tmp.path()]).gaps, Vec::<String>::new());
+
+        // A library on a drive that is not plugged in.
+        let gaps = list(&[tmp.path(), &tmp.path().join("gone")]).gaps;
+        assert!(gaps[0].contains("not there right now"), "{gaps:?}");
+
+        // A manifest cut short by a crash.
+        std::fs::write(apps.join("appmanifest_5.acf"), "\"AppState\"\n{\n").unwrap();
+        let gaps = list(&[tmp.path()]).gaps;
+        assert!(gaps[0].contains("appmanifest_5.acf"), "{gaps:?}");
+        std::fs::remove_file(apps.join("appmanifest_5.acf")).unwrap();
+
+        // A game whose folder somebody renamed.
+        std::fs::rename(
+            apps.join("common/Cyberpunk 2077"),
+            apps.join("common/Cyberpunk old"),
+        )
+        .unwrap();
+        let gaps = list(&[tmp.path()]).gaps;
+        assert!(gaps[0].contains("Cyberpunk 2077"), "{gaps:?}");
+    }
+
+    #[test]
+    fn a_game_steam_is_busy_with_is_unfinished() {
+        let state = |flags: &str| {
+            let text = MANIFEST.replace(
+                "\"StateFlags\"   \"4\"",
+                &format!("\"StateFlags\" \"{flags}\""),
+            );
+            parse_app_manifest(&text, Path::new("/x"))
+                .unwrap()
+                .unfinished
+        };
+        assert!(!state("4"));
+        assert!(state("1026"), "an update that was started");
+        assert!(state("6"), "installed, and due an update");
     }
 }

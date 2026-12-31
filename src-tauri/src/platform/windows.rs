@@ -9,9 +9,9 @@ use winreg::RegKey;
 
 use super::apps::{AppSource, InstalledApp};
 use super::caches::{self, CacheRule};
-use super::games::{self, GameLibrary};
+use super::games::{self, GameInstall, GameLibrary, LibraryKind};
 use super::util;
-use super::{InstallAreas, KnownLocation, LocationRole, PlatformService};
+use super::{InstallAreas, KnownLocation, PlatformService, Surroundings};
 use crate::{Result, ScuttleError};
 
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -63,6 +63,54 @@ impl WindowsPlatformService {
         }
     }
 
+    /// GOG and Ubisoft Connect list what they installed in the registry, one
+    /// key per game. Their own installers are 32-bit, and so is the view.
+    fn registered_games(
+        kind: LibraryKind,
+        key: &str,
+        folder: &str,
+        title: &str,
+    ) -> Option<GameLibrary> {
+        let list = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags(key, KEY_READ | KEY_WOW64_32KEY)
+            .ok()?;
+        let mut unreadable = false;
+        let mut installed = Vec::new();
+        for id in list.enum_keys() {
+            let game = id.ok().and_then(|id| {
+                let entry = list
+                    .open_subkey_with_flags(&id, KEY_READ | KEY_WOW64_32KEY)
+                    .ok()?;
+                let dir: String = entry.get_value(folder).ok()?;
+                let dir =
+                    PathBuf::from(dir.trim().trim_end_matches(['/', '\\']).replace('/', "\\"));
+                let name = entry
+                    .get_value::<String, _>(title)
+                    .ok()
+                    .filter(|name| !title.is_empty() && !name.trim().is_empty())
+                    .or_else(|| Some(dir.file_name()?.to_string_lossy().into_owned()))?;
+                Some(GameInstall {
+                    name,
+                    id,
+                    install_dir: Some(dir),
+                    unfinished: false,
+                })
+            });
+            match game {
+                Some(game) => installed.push(game),
+                None => unreadable = true,
+            }
+        }
+        let mut library = GameLibrary::from_records(kind, PathBuf::from(key), installed);
+        if unreadable {
+            library.gaps.push(format!(
+                "Some of {}'s records could not be read",
+                kind.label()
+            ));
+        }
+        Some(library)
+    }
+
     fn steam_root(&self) -> Option<PathBuf> {
         // Steam records its own location; fall back to the usual spot.
         let from_registry = RegKey::predef(HKEY_CURRENT_USER)
@@ -78,6 +126,8 @@ impl WindowsPlatformService {
                 PathBuf::from(r"C:\Program Files\Steam"),
             ])
             .find(|p| p.join("steamapps").is_dir())
+            // Steam writes `c:/program files (x86)/steam`.
+            .map(|p| crate::safety::paths::resolved(&p).unwrap_or(p))
     }
 
     fn local_app_data(&self) -> PathBuf {
@@ -98,65 +148,50 @@ impl PlatformService for WindowsPlatformService {
         "windows"
     }
 
+    fn surroundings(&self) -> Surroundings {
+        Surroundings::of_current_user(self.home.clone(), self.game_libraries())
+    }
+
+    fn other_drives(&self) -> Vec<PathBuf> {
+        util::other_drives(&self.home)
+    }
+
     fn default_scan_roots(&self) -> Vec<KnownLocation> {
-        let mut roots = vec![
-            KnownLocation {
-                path: self.home.join("Downloads"),
-                label: "Downloads".into(),
-                role: LocationRole::Downloads,
-            },
-            KnownLocation {
-                path: self.home.join("Desktop"),
-                label: "Desktop".into(),
-                role: LocationRole::Desktop,
-            },
-            KnownLocation {
-                path: self.local_app_data(),
-                label: "Local app data".into(),
-                role: LocationRole::ApplicationSupport,
-            },
-            KnownLocation {
-                path: self.roaming_app_data(),
-                label: "Roaming app data".into(),
-                role: LocationRole::ApplicationSupport,
-            },
-            KnownLocation {
-                path: self.home.join("AppData\\LocalLow"),
-                label: "LocalLow app data".into(),
-                role: LocationRole::ApplicationSupport,
-            },
-            KnownLocation {
-                path: self.home.join("Pictures\\Screenshots"),
-                label: "Screenshots".into(),
-                role: LocationRole::Screenshots,
-            },
-            KnownLocation {
-                path: self.home.join("Videos\\Captures"),
-                label: "Captures".into(),
-                role: LocationRole::Screenshots,
-            },
-        ];
-        if let Some(steam) = self.steam_root() {
-            roots.push(KnownLocation {
-                path: steam.join("steamapps"),
-                label: "Steam library".into(),
-                role: LocationRole::GameData,
-            });
-        }
-        roots.retain(|r| r.path.is_dir());
-        roots
+        let home = &self.home;
+        let pictures = util::personal(home, dirs::picture_dir, "Pictures");
+        let videos = util::personal(home, dirs::video_dir, "Videos");
+        [
+            (
+                "Downloads",
+                util::personal(home, dirs::download_dir, "Downloads"),
+            ),
+            (
+                "Desktop",
+                util::personal(home, dirs::desktop_dir, "Desktop"),
+            ),
+            ("Local app data", self.local_app_data()),
+            ("Roaming app data", self.roaming_app_data()),
+            ("LocalLow app data", home.join("AppData\\LocalLow")),
+            ("Screenshots", pictures.join("Screenshots")),
+            ("Captures", videos.join("Captures")),
+        ]
+        .into_iter()
+        .map(|(label, path)| KnownLocation::new(label, path))
+        .filter(|known| util::is_folder_or_away(&known.path))
+        .collect()
     }
 
     fn screenshot_locations(&self) -> Vec<PathBuf> {
+        let home = &self.home;
+        let pictures = util::personal(home, dirs::picture_dir, "Pictures");
+        let videos = util::personal(home, dirs::video_dir, "Videos");
         let mut locations = vec![
-            self.home.join("Pictures\\Screenshots"),
-            self.home.join("Pictures"),
-            self.home.join("Videos\\Captures"),
-            self.home.join("OneDrive\\Pictures\\Screenshots"),
-            self.home.join("Desktop"),
+            pictures.join("Screenshots"),
+            pictures,
+            videos.join("Captures"),
+            util::personal(home, dirs::desktop_dir, "Desktop"),
         ];
         locations.retain(|p| p.is_dir());
-        locations.dedup();
         locations
     }
 
@@ -174,7 +209,7 @@ impl PlatformService for WindowsPlatformService {
     fn application_managed_roots(&self) -> Vec<PathBuf> {
         let mut roots = self.application_data_roots();
         for library in self.game_libraries() {
-            roots.extend(library.install_roots);
+            roots.extend(library.folders());
         }
         roots.retain(|path| path.is_dir());
         roots
@@ -210,7 +245,13 @@ impl PlatformService for WindowsPlatformService {
         InstallAreas {
             containers,
             explicit,
+            libraries: self
+                .game_libraries()
+                .iter()
+                .flat_map(GameLibrary::folders)
+                .collect(),
         }
+        .settled(&self.home)
     }
 
     fn installed_apps(&self) -> Vec<InstalledApp> {
@@ -247,6 +288,18 @@ impl PlatformService for WindowsPlatformService {
 
     fn game_libraries(&self) -> Vec<GameLibrary> {
         let mut libraries = Vec::new();
+        libraries.extend(Self::registered_games(
+            LibraryKind::Gog,
+            r"SOFTWARE\GOG.com\Games",
+            "path",
+            "gameName",
+        ));
+        libraries.extend(Self::registered_games(
+            LibraryKind::Ubisoft,
+            r"SOFTWARE\Ubisoft\Launcher\Installs",
+            "InstallDir",
+            "",
+        ));
         if let Some(root) = self.steam_root() {
             if let Some(steam) = games::read_steam_library(&root) {
                 libraries.push(steam);
@@ -257,16 +310,8 @@ impl PlatformService for WindowsPlatformService {
         {
             libraries.push(epic);
         }
-        libraries
-    }
-
-    fn running_processes(&self) -> Vec<String> {
-        util::capture("tasklist", &["/fo", "csv", "/nh"])
-            .lines()
-            .filter_map(|line| line.split('"').nth(1))
-            .map(|name| name.trim_end_matches(".exe").to_lowercase())
-            .filter(|name| !name.is_empty())
-            .collect()
+        let settled = libraries.into_iter().map(|l| l.settled(&self.home));
+        settled.collect()
     }
 
     fn reveal(&self, path: &Path) -> Result<()> {
@@ -362,19 +407,11 @@ mod tests {
     }
 
     #[test]
-    fn scan_roots_all_exist_and_are_absolute() {
+    fn scan_roots_are_absolute_and_have_a_name() {
         for root in WindowsPlatformService::new().default_scan_roots() {
             assert!(root.path.is_absolute());
-            assert!(root.path.is_dir(), "{} does not exist", root.path.display());
+            assert!(!root.label.is_empty());
         }
-    }
-
-    #[test]
-    fn process_names_are_lowercased_without_the_extension() {
-        let processes = WindowsPlatformService::new().running_processes();
-        assert!(!processes.is_empty());
-        assert!(processes.iter().all(|p| !p.ends_with(".exe")));
-        assert!(processes.iter().all(|p| p == &p.to_lowercase()));
     }
 
     #[test]

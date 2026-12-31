@@ -5,16 +5,20 @@
 //! where it came from and why it was moved, and stays recoverable until the
 //! user says otherwise or its retention window closes.
 //!
-//! Two invariants this module is built around:
+//! Three invariants this module is built around:
 //!
 //! * **Nothing is moved that has not passed [`crate::safety::authorize`].**
 //!   The gate re-checks the live filesystem; a stored finding is never trusted.
 //! * **Restore never overwrites.** If something now occupies the original
 //!   path, the restored item is placed beside it under a new name and the
 //!   caller is told where it went.
+//! * **Things are held on the drive they came from**, so putting something
+//!   away never needs room for a second copy. See [`drawers`].
 
 pub mod contents;
+pub mod drawers;
 pub mod fsx;
+mod parts;
 pub mod transfer;
 pub mod volume;
 
@@ -24,9 +28,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ScuttleError;
-use crate::model::{CleanupCandidate, TargetKind};
-use crate::safety::{self, ActionContext};
-use crate::storage::{HistoryEntry, QuarantineRecord, QuarantineStatus, Store};
+use crate::model::{Category, CleanupCandidate, TargetKind};
+use crate::safety::{self, ActionContext, ProtectedPaths};
+use crate::scanning::measure::{self, Effort};
+use crate::storage::{HistoryEntry, QuarantineRecord, QuarantineStatus, RecordMode, Store};
 use crate::Result;
 use transfer::{hash_file, Ctl, FailureKind};
 
@@ -34,8 +39,8 @@ use transfer::{hash_file, Ctl, FailureKind};
 /// minutes and the path plus size plus timestamp already identify the item.
 const MAX_HASH_BYTES: u64 = 128 * 1024 * 1024;
 
-/// A small sidecar written next to each held item, so the drawer is still
-/// legible if the database is ever lost.
+/// A small note written next to each held item, so the drawer is still legible
+/// if the database is ever lost.
 #[derive(Debug, Serialize, Deserialize)]
 struct Manifest {
     id: String,
@@ -45,14 +50,23 @@ struct Manifest {
     expires_unix: i64,
     size: u64,
     reasons: Vec<String>,
-    /// `whole`, or `contents` for the reviewed files of a shared folder.
+    /// `whole`, or else the held files and folders lie where they lay in the
+    /// original folder.
     #[serde(default)]
-    mode: crate::storage::RecordMode,
+    mode: RecordMode,
     /// `moving` while a move is under way or was interrupted; `held` once it
     /// settled. A person reading a cell with no database can tell which.
     #[serde(default)]
     state: String,
+    /// The pieces of the original folder that are held, and their sizes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pieces: Vec<(String, u64)>,
+    /// All of it, for Scuttle to read back.
+    #[serde(default)]
+    record: Option<QuarantineRecord>,
 }
+
+const MANIFEST: &str = "scuttle-manifest.json";
 
 pub struct Quarantine {
     root: PathBuf,
@@ -60,7 +74,7 @@ pub struct Quarantine {
     retention_days: u32,
     /// Checked before anything is restored: a place that has become
     /// protected since the item left is not somewhere to put it back.
-    protected: Option<crate::safety::ProtectedPaths>,
+    protected: Option<ProtectedPaths>,
 }
 
 /// Where a restored item actually ended up.
@@ -78,12 +92,12 @@ pub struct RestoreOutcome {
     pub failed: Vec<transfer::IssueGroup>,
 }
 
-/// What emptying the drawer actually managed to do.
+/// What removing things for good actually managed to do.
 ///
-/// `bytes` is deliberately counted from items that were really removed, not
-/// from what was held when the sweep started: this number is shown to the user
-/// as space they got back, so it has to be a claim about the disk rather than
-/// about the database.
+/// `bytes` is measured on the disk, right before each thing goes: files with
+/// another name somewhere else do not count, and neither does what is still
+/// there afterwards. It is shown as space somebody got back, so it has to be a
+/// claim about the disk rather than about the database.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PurgeOutcome {
     pub removed: usize,
@@ -110,7 +124,7 @@ impl Quarantine {
     }
 
     /// Refuse restores into anything this table protects.
-    pub fn with_protected(mut self, protected: crate::safety::ProtectedPaths) -> Quarantine {
+    pub fn with_protected(mut self, protected: ProtectedPaths) -> Quarantine {
         self.protected = Some(protected);
         self
     }
@@ -122,14 +136,18 @@ impl Quarantine {
     /// pointing somewhere else entirely, or the place may have become one
     /// Scuttle protects. Either way Scuttle declines, and the item stays safely
     /// in the Drawer.
-    pub(crate) fn check_destination(&self, destination: &Path) -> Result<()> {
+    pub(crate) fn check_destination(&self, destination: &Path, category: Category) -> Result<()> {
         let destination = safety::paths::normalize(destination);
         if !destination.is_absolute() {
             return Err(ScuttleError::Refused(
                 "That record does not say where it came from in a way Scuttle can trust.".into(),
             ));
         }
-        if safety::paths::is_within(&destination, &self.root) {
+        if self
+            .drawers()
+            .iter()
+            .any(|drawer| safety::paths::is_within(&destination, drawer))
+        {
             return Err(ScuttleError::Refused(
                 "That record points back into the Drawer itself.".into(),
             ));
@@ -146,7 +164,7 @@ impl Quarantine {
         if let Some(rule) = self
             .protected
             .as_ref()
-            .and_then(|p| p.rule_for(&destination))
+            .and_then(|p| p.rule_against_return(&destination, category))
         {
             return Err(ScuttleError::Refused(format!(
                 "Where this came from is now protected ({}). It is still safe in the Drawer.",
@@ -180,28 +198,18 @@ impl Quarantine {
         ctl: &Ctl<'_>,
     ) -> Result<QuarantineRecord> {
         // A shared folder is never moved whole; its reviewed files are moved
-        // one by one. Reaching this with one means the caller skipped that
-        // path, so refuse rather than move the folder.
-        if candidate.is_shared_contents() {
+        // one by one. The same goes for pieces of a folder. Reaching this with
+        // either means the caller skipped that path, so refuse rather than
+        // move the folder.
+        if candidate.is_shared_contents() || candidate.target_kind == TargetKind::Set {
             return Err(ScuttleError::Refused(
-                "That is a shared folder. Scuttle moves its files one by one, never the folder."
-                    .into(),
+                "Only some of what is in that folder can move, never the folder itself.".into(),
             ));
         }
 
         // Everything is re-derived here. The stored finding is a request, not
         // an authorisation.
         let target = safety::authorize(candidate, ctx)?;
-
-        let id = uuid::Uuid::new_v4().to_string();
-        let cell = self.root.join(&id);
-        std::fs::create_dir_all(&cell)?;
-
-        let file_name = target
-            .path
-            .file_name()
-            .ok_or_else(|| ScuttleError::Refused("That path has no name to preserve.".into()))?;
-        let stored_path = cell.join(file_name);
 
         let content_hash =
             if target.kind == TargetKind::File && target.observed.size <= MAX_HASH_BYTES {
@@ -222,33 +230,42 @@ impl Quarantine {
         // Directories are the reason for the fallback: `observe` does not walk
         // them, so their observed size is zero and the finding's measured size
         // is the only real figure available.
+        //
+        // A file can also be longer than what it takes up, and what it takes
+        // up is what the finding says.
         let size = match target.kind {
-            TargetKind::File if target.observed.size > 0 => target.observed.size,
+            TargetKind::File => target.observed.size.min(candidate.size),
             _ => candidate.size,
         };
-        let mut record = QuarantineRecord {
-            id: id.clone(),
-            finding_id: Some(candidate.id.clone()),
-            original_path: target.path.clone(),
-            stored_path: stored_path.clone(),
-            display_name: candidate.display_name.clone(),
-            category: candidate.category,
-            size,
-            content_hash,
-            evidence: candidate.evidence.clone(),
-            quarantined_unix: now_unix,
-            expires_unix: now_unix + i64::from(self.retention_days) * 86_400,
-            // Recorded as *moving* before anything moves. A crash between the
-            // move and the record settling leaves a record that says what was
-            // intended, which is what startup reconciliation reads.
-            status: QuarantineStatus::Moving,
-            resolved_unix: None,
-            mode: crate::storage::RecordMode::Whole,
-            item_count: 1,
-            attention: false,
-            keep: keeps(&target.assessment),
-        };
-        write_manifest(&cell, &record, "moving");
+        let drawer = self.drawer_for(&target.path)?;
+        // A copy, when the drive could not be told, needs room for itself, and
+        // for all of its length.
+        if target.kind == TargetKind::File
+            && !volume::same_volume_hint(&target.path, &drawer)
+            && volume::free_bytes(&drawer).is_some_and(|free| free < target.observed.size)
+        {
+            return Err(transfer::FsFailure::new(
+                FailureKind::NoSpace,
+                transfer::Phase::Prepare,
+                candidate.display_name.clone(),
+            )
+            .into());
+        }
+        let mut record = self.record_for(
+            candidate,
+            &target.path,
+            &target.assessment,
+            &drawer,
+            now_unix,
+        )?;
+        record.size = size;
+        record.content_hash = content_hash;
+        record.item_count = 1;
+        let id = record.id.clone();
+        let stored_path = record.stored_path.clone();
+        let cell = drawer.join(&id);
+        std::fs::create_dir_all(&cell)?;
+        write_manifest(&cell, &record, "moving", Vec::new());
         if let Err(err) = self.store.insert_quarantine(&record) {
             contents::remove_empty_cell(&cell);
             return Err(err);
@@ -280,11 +297,54 @@ impl Quarantine {
             }
             return Err(err);
         }
-        write_manifest(&cell, &record, "held");
+        write_manifest(&cell, &record, "held", Vec::new());
 
-        let _ = self.store.forget_candidate(&candidate.id);
+        let _ = self.store.set_aside(&candidate.id, &record.id);
         self.log(now_unix, "quarantine", &record, "held");
         Ok(record)
+    }
+
+    /// The record of a move that is about to happen. It says *moving* before
+    /// anything moves, so a crash in between leaves a trace of what was
+    /// intended, which is what startup reconciliation reads.
+    fn record_for(
+        &self,
+        candidate: &CleanupCandidate,
+        original: &Path,
+        assessment: &safety::assess::Assessment,
+        drawer: &Path,
+        now_unix: i64,
+    ) -> Result<QuarantineRecord> {
+        let name = original
+            .file_name()
+            .ok_or_else(|| ScuttleError::Refused("That path has no name to preserve.".into()))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        Ok(QuarantineRecord {
+            stored_path: drawer.join(&id).join(name),
+            id,
+            finding_id: Some(candidate.id.clone()),
+            original_path: original.to_path_buf(),
+            display_name: candidate.display_name.clone(),
+            category: candidate.category,
+            size: 0,
+            content_hash: None,
+            evidence: candidate.evidence.clone(),
+            quarantined_unix: now_unix,
+            expires_unix: now_unix + i64::from(self.retention_days) * crate::clock::DAY,
+            status: QuarantineStatus::Moving,
+            resolved_unix: None,
+            mode: RecordMode::Whole,
+            item_count: 0,
+            attention: false,
+            keep: keeps(assessment),
+            details: crate::model::Details {
+                // Checked and used up by now; what is held is in the journal.
+                parts: Vec::new(),
+                facts: None,
+                newer: None,
+                ..candidate.details.clone()
+            },
+        })
     }
 
     /// Put something back. Never overwrites.
@@ -297,26 +357,29 @@ impl Quarantine {
                     "That item is still being moved. Try again in a moment.".into(),
                 ))
             }
+            QuarantineStatus::Removing => {
+                return Err(ScuttleError::Refused(
+                    "Part of this is already gone for good, so putting back the rest would not \
+                     bring it back."
+                        .into(),
+                ))
+            }
             _ => {
                 return Err(ScuttleError::Refused(
-                    "That item has already left the drawer.".into(),
+                    "That item has already left the Drawer.".into(),
                 ))
             }
         }
-        // The stored path must be inside the drawer. A record pointing
+        // The stored path must be inside a drawer. A record pointing
         // anywhere else is not something to act on.
-        if !safety::paths::is_strictly_within(&record.stored_path, &self.root) {
-            return Err(ScuttleError::Refused(
-                "That quarantine record does not point into the quarantine folder.".into(),
-            ));
-        }
+        let drawer = self.connected_drawer_of(&record.stored_path)?;
         if !record.stored_path.exists() {
             return Err(ScuttleError::Stale(
                 "The held copy is no longer there. Nothing to restore.".into(),
             ));
         }
 
-        if record.mode == crate::storage::RecordMode::Contents {
+        if record.mode != RecordMode::Whole {
             let done = self.restore_contents(&record, now_unix, &Ctl::none())?;
             return Ok(RestoreOutcome {
                 path: record.original_path.clone(),
@@ -327,7 +390,7 @@ impl Quarantine {
             });
         }
 
-        self.check_destination(&record.original_path)?;
+        self.check_destination(&record.original_path, record.category)?;
 
         // The Drawer promises to give back what it was given. When it kept a
         // fingerprint of the contents, it checks them before handing anything
@@ -365,12 +428,11 @@ impl Quarantine {
                 return Err(err);
             }
         };
-        // Drop the emptied cell, and only ever a cell. A malformed record
-        // whose stored path sat directly in the drawer root would otherwise
-        // take the whole drawer with it.
+        // Drop the emptied cell, and only ever a cell: a malformed record can
+        // have its stored path directly in the drawer.
         if let Some(cell) = record.stored_path.parent() {
-            if safety::paths::is_strictly_within(cell, &self.root) {
-                let _ = std::fs::remove_dir_all(cell);
+            if safety::paths::is_strictly_within(cell, &drawer) {
+                contents::remove_empty_cell(cell);
             }
         }
 
@@ -396,90 +458,158 @@ impl Quarantine {
         })
     }
 
-    /// Remove something permanently. The only operation in Scuttle that
-    /// destroys data, and it is never reached without an explicit request.
-    pub fn purge(&self, id: &str, now_unix: i64) -> Result<()> {
+    /// Remove something permanently because somebody asked for it, and say how
+    /// much room that made.
+    pub fn purge(&self, id: &str, now_unix: i64) -> Result<u64> {
+        self.remove(id, now_unix, "removed permanently")
+    }
+
+    /// The only operation in Scuttle that destroys data. `done` is what the
+    /// history says about it.
+    fn remove(&self, id: &str, now_unix: i64, done: &str) -> Result<u64> {
         let record = self.store.quarantine_record(id)?;
         if record.status == QuarantineStatus::Removed {
-            return Ok(());
+            return Ok(0);
         }
-        if matches!(
-            record.status,
-            QuarantineStatus::Moving | QuarantineStatus::Restoring
-        ) {
-            return Err(ScuttleError::Refused(
-                "That item is still being moved. Try again in a moment.".into(),
-            ));
+        match record.status {
+            QuarantineStatus::Held | QuarantineStatus::Removing => {}
+            QuarantineStatus::Moving | QuarantineStatus::Restoring => {
+                return Err(ScuttleError::Refused(
+                    "That item is still being moved. Try again in a moment.".into(),
+                ))
+            }
+            // Put back in the meantime, for one.
+            _ => {
+                return Err(ScuttleError::Refused(
+                    "That is no longer in the Drawer.".into(),
+                ))
+            }
         }
-        if !safety::paths::is_strictly_within(&record.stored_path, &self.root) {
-            return Err(ScuttleError::Refused(
-                "That quarantine record does not point into the quarantine folder.".into(),
-            ));
-        }
-
+        let drawer = self.connected_drawer_of(&record.stored_path)?;
         let cell = record
             .stored_path
             .parent()
-            .filter(|p| safety::paths::is_strictly_within(p, &self.root))
+            .filter(|p| safety::paths::is_strictly_within(p, &drawer))
             .ok_or_else(|| ScuttleError::Refused("Malformed quarantine record.".into()))?;
-        if cell.exists() {
-            std::fs::remove_dir_all(cell)?;
+
+        let (held, mounted) = on_disk(&record.stored_path);
+        if mounted {
+            // Deleting a folder deletes what is in it, whichever drive that
+            // is on.
+            return Err(ScuttleError::Refused(
+                "A drive is mounted inside this folder. Eject it first, then try again.".into(),
+            ));
+        }
+        if fsx::identity_of(cell).is_ok() {
+            // Said first: what is only half there must never look whole.
+            self.store
+                .set_record_status(id, QuarantineStatus::Removing)?;
+            if let Err(error) = remove_for_good(cell) {
+                let (left, _) = on_disk(&record.stored_path);
+                self.store.settle_record(
+                    id,
+                    QuarantineStatus::Removing,
+                    left,
+                    record.item_count,
+                    record.attention,
+                    None,
+                )?;
+                let part = QuarantineRecord {
+                    size: held.saturating_sub(left),
+                    ..record
+                };
+                self.log(now_unix, "remove", &part, "partly removed");
+                return Err(ScuttleError::Refused(format!(
+                    "Some of it would not go ({error}). What is left is still in the Drawer."
+                )));
+            }
         }
 
         self.store
             .set_quarantine_status(id, QuarantineStatus::Removed, now_unix)?;
-        self.log(now_unix, "remove", &record, "removed permanently");
-        Ok(())
+        self.log(
+            now_unix,
+            "remove",
+            &QuarantineRecord {
+                size: held,
+                ..record
+            },
+            done,
+        );
+        Ok(held)
     }
 
     /// Purge anything past its retention window. Returns how many went.
-    pub fn sweep_expired(&self, now_unix: i64) -> Result<usize> {
+    ///
+    /// `turn` is asked for before each one and held while it goes, so somebody
+    /// who wants something in the meantime waits for one item at most. `None`
+    /// means it is somebody else's turn; the rest can wait for another day.
+    pub fn sweep_expired<T>(&self, now_unix: i64, turn: impl Fn() -> Option<T>) -> Result<usize> {
         let expired = self.store.expired_quarantine(now_unix)?;
         let mut removed = 0;
         for record in expired {
+            let Some(_turn) = turn() else {
+                break;
+            };
             // One failure must not stop the sweep.
-            if self.purge(&record.id, now_unix).is_ok() {
+            if self.remove(&record.id, now_unix, "expired").is_ok() {
                 removed += 1;
             }
         }
         Ok(removed)
     }
 
-    /// Empty the drawer: permanently remove everything currently held.
-    ///
-    /// This is the only operation that frees disk space in bulk, and it is the
-    /// end of the one path a user takes to get space back. It is still built
-    /// out of the same single-item `purge`, so every item passes the same
-    /// containment check — being part of a batch grants nothing.
-    pub fn purge_all(&self, now_unix: i64) -> Result<PurgeOutcome> {
+    /// Permanently remove some of what is held. `told` hears after each one
+    /// how many are dealt with and how much room that made.
+    pub fn purge_these(
+        &self,
+        records: Vec<QuarantineRecord>,
+        now_unix: i64,
+        told: &dyn Fn(usize, u64),
+    ) -> Result<PurgeOutcome> {
+        let several = records.len() > 1;
         let mut outcome = PurgeOutcome::default();
-        for record in self.store.held_quarantine()? {
+        for (index, record) in records.into_iter().enumerate() {
             // Something an interrupted move could not settle is left for a
             // person to look at one by one, never swept away with the rest.
-            if record.attention {
-                outcome.failed.push(PurgeFailure {
-                    display_name: record.display_name.clone(),
-                    reason: "Flagged after an interruption. Look at it on its own first.".into(),
-                });
-                continue;
-            }
-            match self.purge(&record.id, now_unix) {
-                Ok(()) => {
+            let removed = if record.attention && several {
+                Err(ScuttleError::Refused(
+                    "Flagged after an interruption. Look at it on its own first.".into(),
+                ))
+            } else {
+                self.purge(&record.id, now_unix)
+            };
+            match removed {
+                Ok(bytes) => {
                     outcome.removed += 1;
-                    outcome.bytes += record.size;
+                    outcome.bytes += bytes;
                 }
                 Err(error) => outcome.failed.push(PurgeFailure {
-                    display_name: record.display_name.clone(),
+                    display_name: record.display_name,
                     reason: error.to_string(),
                 }),
             }
+            told(index + 1, outcome.bytes);
         }
         Ok(outcome)
     }
 
-    /// Total bytes currently held.
-    pub fn held_bytes(&self) -> Result<u64> {
-        Ok(self.store.held_quarantine()?.iter().map(|r| r.size).sum())
+    /// Everything held, and whether the drive it is on is here.
+    pub fn listing(&self) -> Result<Vec<(QuarantineRecord, bool)>> {
+        let mut here: std::collections::HashMap<PathBuf, bool> = Default::default();
+        Ok(self
+            .store
+            .held_quarantine()?
+            .into_iter()
+            .map(|record| {
+                let connected = self.drawer_of(&record.stored_path).is_ok_and(|drawer| {
+                    *here
+                        .entry(drawer)
+                        .or_insert_with_key(|drawer| self.is_connected(drawer))
+                });
+                (record, connected)
+            })
+            .collect())
     }
 
     fn log(&self, now_unix: i64, action: &str, record: &QuarantineRecord, outcome: &str) {
@@ -493,6 +623,55 @@ impl Quarantine {
             outcome: outcome.to_string(),
         });
     }
+}
+
+/// The room something in the Drawer takes, and would give back; and whether
+/// another drive is mounted somewhere in it.
+fn on_disk(stored: &Path) -> (u64, bool) {
+    match std::fs::symlink_metadata(stored) {
+        Ok(meta) if meta.is_dir() => {
+            // Without rules, a mounted drive is all that can be guarded.
+            let table = ProtectedPaths::without_rules();
+            let tree = measure::measure(stored, &table, Effort::Foreground, &|| false);
+            let mounted = tree.guarded("").next().is_some();
+            (tree.total().reclaimable, mounted)
+        }
+        Ok(meta) => (measure::file_totals(stored, &meta).reclaimable, false),
+        Err(_) => (0, false),
+    }
+}
+
+/// Delete a cell with everything in it. The standard library does this without
+/// ever following a link, also when something is swapped underneath it.
+fn remove_for_good(cell: &Path) -> std::io::Result<()> {
+    let first = std::fs::remove_dir_all(cell);
+    #[cfg(unix)]
+    if first
+        .as_ref()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        // Some tools write folders nobody may change, so that nobody does.
+        // They are in the Drawer now, and somebody asked for them to go.
+        use std::os::unix::fs::PermissionsExt;
+        for folder in walkdir::WalkDir::new(cell)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| entry.file_type().is_dir())
+        {
+            if let Ok(meta) = std::fs::symlink_metadata(folder.path()) {
+                let mode = meta.permissions().mode();
+                if mode & 0o700 != 0o700 {
+                    let _ = std::fs::set_permissions(
+                        folder.path(),
+                        std::fs::Permissions::from_mode(mode | 0o700),
+                    );
+                }
+            }
+        }
+        return std::fs::remove_dir_all(cell);
+    }
+    first
 }
 
 /// Whether the Drawer must hold on to an item until a person removes it.
@@ -558,7 +737,12 @@ fn restore_into(stored: &Path, original: &Path) -> Result<(PathBuf, bool)> {
         .map_err(Into::into)
 }
 
-pub(crate) fn write_manifest(cell: &Path, record: &QuarantineRecord, state: &str) {
+pub(crate) fn write_manifest(
+    cell: &Path,
+    record: &QuarantineRecord,
+    state: &str,
+    pieces: Vec<(String, u64)>,
+) {
     let manifest = Manifest {
         id: record.id.clone(),
         original_path: record.original_path.to_string_lossy().into_owned(),
@@ -569,14 +753,40 @@ pub(crate) fn write_manifest(cell: &Path, record: &QuarantineRecord, state: &str
         reasons: record.evidence.iter().map(|e| e.summary.clone()).collect(),
         mode: record.mode,
         state: state.to_string(),
+        pieces,
+        record: Some(record.clone()),
     };
     if let Ok(json) = serde_json::to_string_pretty(&manifest) {
-        let _ = std::fs::write(cell.join("scuttle-manifest.json"), json);
+        let _ = std::fs::write(cell.join(MANIFEST), json);
     }
+}
+
+/// The record a cell was given, and the pieces that went into it, if its note
+/// is there, complete and about this very cell.
+fn recorded_in(cell: &Path) -> Option<(QuarantineRecord, Vec<(String, u64)>)> {
+    let note = std::fs::read(cell.join(MANIFEST)).ok()?;
+    let manifest: Manifest = serde_json::from_slice(&note).ok()?;
+    let mut record = manifest.record?;
+    if cell.file_name()?.to_str()? != record.id
+        || !crate::safety::paths::is_strictly_within(&record.stored_path, cell)
+    {
+        return None;
+    }
+    record.status = match manifest.state.as_str() {
+        "held" => QuarantineStatus::Held,
+        _ => QuarantineStatus::Moving,
+    };
+    // The scan it came from is gone.
+    record.finding_id = None;
+    // And so is what was agreed on about it, so only a person removes it now.
+    record.keep = true;
+    Some((record, manifest.pieces))
 }
 
 #[cfg(test)]
 mod contents_tests;
+#[cfg(test)]
+mod drawers_tests;
 
 #[cfg(test)]
 mod tests {
@@ -617,13 +827,16 @@ mod tests {
             ActionContext {
                 protected: &self.protected,
                 allowed_roots: &self.roots,
+                build_folders: &[],
                 // File mechanics, not policy: a person's choice with every
                 // caution accepted. Policy has its own tests, in
                 // `safety::validate`.
                 bidding: crate::safety::Bidding::User,
                 acknowledged: &crate::safety::assess::CautionKind::ALL,
                 installs: &crate::platform::installations::NO_INSTALL_AREAS,
-                developer_platform: None,
+                platform: None,
+                cancel: None,
+                glance: None,
             }
         }
 
@@ -661,6 +874,9 @@ mod tests {
                 group: vec![],
                 fingerprint,
                 assessment: Default::default(),
+                details: Default::default(),
+                within: None,
+                kept_inside: Vec::new(),
             }
         }
     }
@@ -749,6 +965,31 @@ mod tests {
         assert!(!outcome.renamed);
         assert_eq!(fs::read_to_string(&path).unwrap(), "installer bytes");
         assert!(f.store.held_quarantine().unwrap().is_empty());
+    }
+
+    #[test]
+    fn restoring_deletes_nothing_but_its_own_note() {
+        let f = fixture();
+        let path = f.file("Downloads/Chrome.dmg", "bytes");
+        let hold = || {
+            let candidate = f.candidate(&path);
+            let record = f.quarantine.hold(&candidate, &f.ctx(), 1000).unwrap();
+            let cell = record.stored_path.parent().unwrap().to_path_buf();
+            (record.id, cell)
+        };
+        let (id, cell) = hold();
+        f.quarantine.restore(&id, 2000).unwrap();
+        assert!(!cell.exists());
+
+        let (id, cell) = hold();
+        fs::write(cell.join("mine.txt"), "put here by hand").unwrap();
+        f.quarantine.restore(&id, 2000).unwrap();
+        assert!(path.exists());
+        let left: Vec<_> = fs::read_dir(&cell)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["mine.txt"]);
     }
 
     #[test]
@@ -845,6 +1086,7 @@ mod tests {
                 item_count: 1,
                 attention: false,
                 keep: false,
+                details: Default::default(),
             })
             .unwrap();
 
@@ -899,7 +1141,10 @@ mod tests {
         let held_new = f.quarantine.hold(&second, &f.ctx(), 1_000_000).unwrap();
 
         // Just past the first item's window, nowhere near the second's.
-        let removed = f.quarantine.sweep_expired(15 * 86_400).unwrap();
+        let removed = f
+            .quarantine
+            .sweep_expired(15 * 86_400, || Some(()))
+            .unwrap();
         assert_eq!(removed, 1);
         assert_eq!(
             f.store.quarantine_record(&held_old.id).unwrap().status,
@@ -909,6 +1154,15 @@ mod tests {
             f.store.quarantine_record(&held_new.id).unwrap().status,
             QuarantineStatus::Held
         );
+        // Nobody asked for this one to go, and the history says so.
+        f.quarantine.purge(&held_new.id, 15 * 86_400).unwrap();
+        let said = |name: &str| {
+            let all = f.store.history(10).unwrap();
+            let last = |e: &HistoryEntry| e.display_name == name && e.action == "remove";
+            all.into_iter().find(last).unwrap().outcome
+        };
+        assert_eq!(said("old.dmg"), "expired");
+        assert_eq!(said("new.dmg"), "removed permanently");
     }
 
     fn backdate(path: &Path, days: u64) {
@@ -942,7 +1196,10 @@ mod tests {
         let held_photo = f.quarantine.hold(&c, &f.ctx(), 0).unwrap();
         assert!(held_photo.keep);
 
-        let removed = f.quarantine.sweep_expired(10_000 * 86_400).unwrap();
+        let removed = f
+            .quarantine
+            .sweep_expired(10_000 * 86_400, || Some(()))
+            .unwrap();
         assert_eq!(removed, 0);
         assert!(held.stored_path.exists());
         assert!(held_photo.stored_path.exists());
@@ -1017,10 +1274,6 @@ mod tests {
             "twelve bytes".len() as u64,
             "the drawer holds one file and must say so"
         );
-        assert_eq!(
-            f.quarantine.held_bytes().unwrap(),
-            "twelve bytes".len() as u64
-        );
     }
 
     #[test]
@@ -1036,16 +1289,6 @@ mod tests {
 
         let record = f.quarantine.hold(&candidate, &f.ctx(), 1000).unwrap();
         assert_eq!(record.size, 4096, "a directory keeps its measured size");
-    }
-
-    #[test]
-    fn held_bytes_adds_up_what_is_in_the_drawer() {
-        let f = fixture();
-        let a = f.file("Downloads/a.dmg", "12345");
-        let mut candidate = f.candidate(&a);
-        candidate.size = 5;
-        f.quarantine.hold(&candidate, &f.ctx(), 0).unwrap();
-        assert_eq!(f.quarantine.held_bytes().unwrap(), 5);
     }
 
     #[test]
@@ -1165,6 +1408,7 @@ mod tests {
                 item_count: 1,
                 attention: false,
                 keep: false,
+                details: Default::default(),
             })
             .unwrap();
 

@@ -29,7 +29,7 @@ use super::transfer::{
 };
 use super::{restored_name, write_manifest, Quarantine};
 use crate::model::CleanupCandidate;
-use crate::safety::{self, ActionContext};
+use crate::safety::{self, paths, ActionContext};
 use crate::storage::{
     journal, QuarantineRecord, QuarantineStatus, RecordMode, SnapshotEntry, SnapshotState,
 };
@@ -112,6 +112,34 @@ pub struct Reconciled {
     pub orphan_cells: usize,
 }
 
+/// Which of the pieces of a record, or which files, are in its cell, and their
+/// sizes.
+fn held_in(record: &QuarantineRecord, mut pieces: Vec<(String, u64)>) -> Vec<(String, u64)> {
+    let base = &record.stored_path;
+    match record.mode {
+        RecordMode::Whole => Vec::new(),
+        RecordMode::Parts => {
+            pieces.retain(|(rel, _)| paths::is_contained_rel(rel) && exists(&base.join(rel)));
+            pieces
+        }
+        RecordMode::Contents => walkdir::WalkDir::new(base)
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.file_type().is_file())
+            .filter_map(|entry| {
+                let rel: Vec<&str> = entry
+                    .path()
+                    .strip_prefix(base)
+                    .ok()?
+                    .components()
+                    .map(|part| part.as_os_str().to_str())
+                    .collect::<Option<_>>()?;
+                Some((rel.join("/"), entry.metadata().ok()?.len()))
+            })
+            .collect(),
+    }
+}
+
 fn exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
@@ -133,7 +161,7 @@ pub(super) fn remove_empty_cell(cell: &Path) {
         }
     }
     empties(cell);
-    let _ = std::fs::remove_file(cell.join("scuttle-manifest.json"));
+    let _ = std::fs::remove_file(cell.join(super::MANIFEST));
     let _ = std::fs::remove_dir(cell);
 }
 
@@ -183,8 +211,7 @@ impl Quarantine {
     /// cleaned from its reviewed set, and what that would involve.
     ///
     /// This is the "checking" of a move: the safety gate, the reviewed set's
-    /// state, and — when the drawer is on another volume and files will be
-    /// copied — whether there is room.
+    /// state, where it will be held, and whether there is room.
     pub fn plan_contents(
         &self,
         candidate: &CleanupCandidate,
@@ -219,10 +246,12 @@ impl Quarantine {
 
         let (files, bytes) = self.store.snapshot_actionable(&candidate.id)?;
 
-        // If this will cross a drive boundary it will copy, and copying needs
-        // room. Find out before writing anything.
-        if files > 0 && !super::volume::same_volume_hint(&root, &self.root) {
-            if let Some(free) = super::volume::free_bytes(&self.root) {
+        // Held on the same drive, this takes no room at all. If it has to
+        // cross to another it will copy, and copying does. Find out before
+        // writing anything.
+        let drawer = self.planned_drawer(&root)?;
+        if files > 0 && !super::volume::same_volume_hint(&root, &drawer) {
+            if let Some(free) = super::volume::free_bytes(&drawer) {
                 if free < bytes {
                     return Err(FsFailure::new(
                         FailureKind::NoSpace,
@@ -270,38 +299,18 @@ impl Quarantine {
         let root_pin = PinnedDir::open(&root)
             .map_err(|e| FsFailure::from_io(&e, Phase::Check, candidate.display_name.clone()))?;
 
-        let folder = root
-            .file_name()
-            .ok_or_else(|| crate::ScuttleError::Refused("That folder has no name.".into()))?
-            .to_os_string();
-        let id = uuid::Uuid::new_v4().to_string();
-        let cell = self.root.join(&id);
-        let base = cell.join(&folder);
+        let drawer = self.drawer_for(&root)?;
+        let assessment = crate::safety::assess::assess(candidate, now_unix);
+        let mut record = self.record_for(candidate, &root, &assessment, &drawer, now_unix)?;
+        record.mode = RecordMode::Contents;
+        let id = record.id.clone();
+        let base = record.stored_path.clone();
+        let cell = drawer.join(&id);
         std::fs::create_dir_all(&base)?;
-
-        let mut record = QuarantineRecord {
-            id: id.clone(),
-            finding_id: Some(candidate.id.clone()),
-            original_path: root.clone(),
-            stored_path: base.clone(),
-            display_name: candidate.display_name.clone(),
-            category: candidate.category,
-            size: 0,
-            content_hash: None,
-            evidence: candidate.evidence.clone(),
-            quarantined_unix: now_unix,
-            expires_unix: now_unix + i64::from(self.retention_days) * 86_400,
-            status: QuarantineStatus::Moving,
-            resolved_unix: None,
-            mode: RecordMode::Contents,
-            item_count: 0,
-            attention: false,
-            keep: super::keeps(&crate::safety::assess::assess(candidate, now_unix)),
-        };
 
         // Intent first: the manifest and the record exist before a single file
         // moves, so anything that moves has somewhere to be accounted for.
-        write_manifest(&cell, &record, "moving");
+        write_manifest(&cell, &record, "moving", Vec::new());
         if let Err(err) = self.store.insert_quarantine(&record) {
             remove_empty_cell(&cell);
             return Err(err);
@@ -392,7 +401,7 @@ impl Quarantine {
 
         let unmoved = self.store.snapshot_unmoved(&candidate.id).unwrap_or(0);
         if unmoved == 0 {
-            let _ = self.store.forget_candidate(&candidate.id);
+            let _ = self.store.set_aside(&candidate.id, &record.id);
         } else if self
             .store
             .snapshot_attempted_unmoved(&candidate.id)
@@ -504,7 +513,7 @@ impl Quarantine {
 
     /// Settle a record after a run, from the checkpoint. Returns whether the
     /// drawer now holds anything.
-    fn settle_moved(
+    pub(super) fn settle_moved(
         &self,
         record: &mut QuarantineRecord,
         cell: &Path,
@@ -528,17 +537,26 @@ impl Quarantine {
             false,
             None,
         )?;
-        write_manifest(cell, record, "held");
+        // The files of a shared folder can be read off the cell itself.
+        let pieces = match record.mode {
+            RecordMode::Parts => self
+                .store
+                .journal_page(&record.id, journal::DONE, None, i64::MAX as usize)?
+                .into_iter()
+                .map(|piece| (piece.rel, piece.size))
+                .collect(),
+            _ => Vec::new(),
+        };
+        write_manifest(cell, record, "held", pieces);
         self.log(now_unix, "quarantine", record, "held");
         Ok(true)
     }
 
-    /// Put back exactly the files a record holds.
+    /// Put back exactly the files and folders a record lists.
     ///
     /// Nothing here consults the scan, the reviewed set or any cleanup rule: a
-    /// restore is "the files that were recorded, back where they came from",
-    /// and the only rules are that it never overwrites and never leaves the
-    /// drawer's cell.
+    /// restore is "what was recorded, back where it came from", and the only
+    /// rules are that it never overwrites and never leaves the drawer's cell.
     pub(super) fn restore_contents(
         &self,
         record: &QuarantineRecord,
@@ -584,7 +602,7 @@ impl Quarantine {
                     }
                     let source = join_rel(base, &entry.rel);
                     let destination = join_rel(original, &entry.rel);
-                    if let Err(error) = self.check_destination(&destination) {
+                    if let Err(error) = self.check_destination(&destination, record.category) {
                         tracing::warn!(%error, "a restore destination was refused");
                         issues_add(
                             &mut out.issues,
@@ -593,7 +611,7 @@ impl Quarantine {
                         back.push((entry.rel.clone(), journal::DONE));
                         continue;
                     }
-                    match restore_file(&source, &destination, ctl) {
+                    match restore_entry(&source, &destination, ctl) {
                         Ok(renamed) => {
                             out.restored += 1;
                             if renamed {
@@ -630,10 +648,9 @@ impl Quarantine {
                 record.attention,
                 Some(now_unix),
             )?;
-            if let Some(cell) = record.stored_path.parent() {
-                if crate::safety::paths::is_strictly_within(cell, &self.root) {
-                    remove_empty_cell(cell);
-                }
+            // The caller checked that this lies in a drawer.
+            if let Some(cell) = Self::cell_of(record) {
+                remove_empty_cell(cell);
             }
             self.log(now_unix, "restore", record, "restored");
         } else {
@@ -664,24 +681,46 @@ impl Quarantine {
     ///   owns. **It never deletes an uncertain artifact.**
     pub fn reconcile(&self, now_unix: i64) -> Result<Reconciled> {
         let mut report = Reconciled::default();
+        // While its drive is not connected, nothing about a record can be told
+        // apart. It waits, and says so in the Drawer.
+        let here = |record: &QuarantineRecord| {
+            self.drawer_of(&record.stored_path)
+                .map_or(true, |drawer| self.is_connected(&drawer))
+        };
+        let unsettled = |status| -> Result<Vec<QuarantineRecord>> {
+            let mut records = self.store.records_with_status(status)?;
+            records.retain(here);
+            Ok(records)
+        };
 
-        for record in self.store.records_with_status(QuarantineStatus::Moving)? {
+        for record in unsettled(QuarantineStatus::Removing)? {
+            // Everything went and only the last note is missing.
+            if Self::cell_of(&record).is_some_and(|cell| !exists(cell)) {
+                self.store.set_quarantine_status(
+                    &record.id,
+                    QuarantineStatus::Removed,
+                    now_unix,
+                )?;
+            }
+        }
+        for record in unsettled(QuarantineStatus::Moving)? {
             let attention = match record.mode {
                 RecordMode::Whole => self.reconcile_whole_move(&record, now_unix)?,
-                RecordMode::Contents => self.reconcile_contents_move(&record, now_unix)?,
+                RecordMode::Contents | RecordMode::Parts => {
+                    self.reconcile_contents_move(&record, now_unix)?
+                }
             };
             report.settled += 1;
             if attention {
                 report.attention += 1;
             }
         }
-        for record in self
-            .store
-            .records_with_status(QuarantineStatus::Restoring)?
-        {
+        for record in unsettled(QuarantineStatus::Restoring)? {
             let attention = match record.mode {
                 RecordMode::Whole => self.reconcile_whole_restore(&record, now_unix)?,
-                RecordMode::Contents => self.reconcile_contents_restore(&record, now_unix)?,
+                RecordMode::Contents | RecordMode::Parts => {
+                    self.reconcile_contents_restore(&record, now_unix)?
+                }
             };
             report.settled += 1;
             if attention {
@@ -690,26 +729,74 @@ impl Quarantine {
         }
 
         // Cells nobody owns. Reported, never touched.
-        if let (Ok(read), Ok(known)) = (std::fs::read_dir(&self.root), self.store.quarantine_ids())
-        {
-            let known: std::collections::HashSet<String> = known.into_iter().collect();
-            for entry in read.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
-                    && uuid::Uuid::parse_str(&name).is_ok()
-                    && !known.contains(&name)
-                {
-                    report.orphan_cells += 1;
-                }
-            }
-            if report.orphan_cells > 0 {
-                tracing::warn!(
-                    count = report.orphan_cells,
-                    "the drawer holds folders that no record owns; left untouched"
-                );
-            }
+        report.orphan_cells = self.unowned_cells()?.len();
+        if report.orphan_cells > 0 {
+            tracing::warn!(
+                count = report.orphan_cells,
+                "the drawer holds folders that no record owns; left untouched"
+            );
         }
         Ok(report)
+    }
+
+    /// Folders in the Drawer that no record owns.
+    fn unowned_cells(&self) -> Result<Vec<PathBuf>> {
+        let known: std::collections::HashSet<String> =
+            self.store.quarantine_ids()?.into_iter().collect();
+        Ok(self
+            .drawers()
+            .iter()
+            .filter_map(|drawer| std::fs::read_dir(drawer).ok())
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                entry.file_type().is_ok_and(|t| t.is_dir())
+                    && uuid::Uuid::parse_str(&name).is_ok()
+                    && !known.contains(&name)
+            })
+            .map(|entry| entry.path())
+            .collect())
+    }
+
+    /// Write everything the Drawer holds back into a database that had to be
+    /// begun again, going by the note beside each thing and by what is really
+    /// there. `drives` are the other ones to look for a Drawer on, since the
+    /// list of those is lost as well. Whatever has no complete note stays where
+    /// it is. Returns how many things are accounted for again.
+    pub fn readopt(&self, drives: &[PathBuf]) -> Result<usize> {
+        for drawer in drives
+            .iter()
+            .map(|drive| drive.join(super::drawers::FOLDER))
+        {
+            if super::fsx::identity_of(&drawer).is_ok_and(|f| f.kind == EntryKind::Dir) {
+                self.store
+                    .remember_drawer(&drawer, crate::clock::now_unix())?;
+            }
+        }
+        let mut found = 0;
+        for cell in self.unowned_cells()? {
+            let Some((mut record, pieces)) = super::recorded_in(&cell) else {
+                continue;
+            };
+            let held = held_in(&record, pieces);
+            if record.mode != RecordMode::Whole {
+                record.size = held.iter().map(|(_, size)| size).sum();
+                record.item_count = held.len() as u64;
+            }
+            self.store.insert_quarantine(&record)?;
+            self.store.journal_add(&record.id, &held)?;
+            // An interrupted move is settled next, like any other.
+            if record.status == QuarantineStatus::Held {
+                let done: Vec<(String, &str)> = held
+                    .into_iter()
+                    .map(|(rel, _)| (rel, journal::DONE))
+                    .collect();
+                self.store.journal_set(&record.id, &done)?;
+            }
+            found += 1;
+        }
+        Ok(found)
     }
 
     fn cell_of(record: &QuarantineRecord) -> Option<&Path> {
@@ -731,6 +818,9 @@ impl Quarantine {
                     partial,
                     None,
                 )?;
+                if let Some(finding) = &record.finding_id {
+                    self.store.set_aside(finding, &record.id)?;
+                }
                 Ok(partial)
             }
             // Never moved. Nothing of value was made.
@@ -915,9 +1005,9 @@ fn issues_add(log: &mut IssueLog, failure: &FsFailure) {
     log.add(failure);
 }
 
-/// Put one recorded file back, beside whatever now occupies its place if need
-/// be. Returns whether it had to be renamed.
-fn restore_file(
+/// Put one recorded file or folder back, beside whatever now occupies its
+/// place if need be. Returns whether it had to be renamed.
+fn restore_entry(
     source: &Path,
     destination: &Path,
     ctl: &Ctl<'_>,
@@ -935,7 +1025,12 @@ fn restore_file(
     let file = PathSource(source);
     for attempt in 0..1000 {
         let candidate = restored_name(destination, attempt);
-        match transfer::move_source(&file, &candidate, &identity, ctl) {
+        let moved = if identity.kind == EntryKind::Dir {
+            transfer::move_dir_source(&file, &candidate, &identity, ctl)
+        } else {
+            transfer::move_source(&file, &candidate, &identity, ctl)
+        };
+        match moved {
             Ok(_) => return Ok(attempt > 0),
             Err(failure) if failure.kind == FailureKind::Collision => continue,
             Err(mut failure) => {

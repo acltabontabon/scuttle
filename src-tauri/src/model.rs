@@ -25,14 +25,24 @@ pub enum Category {
     Copies,
     /// Caches Scuttle actually knows the owner of.
     Caches,
-    /// Build output and package caches. Opt-in.
+    /// What compilers and bundlers wrote for a project.
     DeveloperDebris,
+    /// Installed dependencies, package caches and tool caches.
+    DevCaches,
+    /// What coding agents leave behind.
+    AgentLeftovers,
+    /// Generated output of game projects and engines.
+    GameDev,
+    /// What launchers and games left after a game was removed.
+    Games,
+    /// Logs, crash dumps, half-finished downloads and unpacking folders.
+    Temporary,
     /// Things Scuttle noticed but cannot confidently name.
     Oddments,
 }
 
 impl Category {
-    pub const ALL: [Category; 8] = [
+    pub const ALL: [Category; 13] = [
         Category::Ghosts,
         Category::Screenshots,
         Category::Installers,
@@ -40,6 +50,11 @@ impl Category {
         Category::Copies,
         Category::Caches,
         Category::DeveloperDebris,
+        Category::DevCaches,
+        Category::AgentLeftovers,
+        Category::GameDev,
+        Category::Games,
+        Category::Temporary,
         Category::Oddments,
     ];
 
@@ -52,6 +67,11 @@ impl Category {
             Category::Copies => "copies",
             Category::Caches => "caches",
             Category::DeveloperDebris => "developer_debris",
+            Category::DevCaches => "dev_caches",
+            Category::AgentLeftovers => "agent_leftovers",
+            Category::GameDev => "game_dev",
+            Category::Games => "games",
+            Category::Temporary => "temporary",
             Category::Oddments => "oddments",
         }
     }
@@ -63,14 +83,19 @@ impl Category {
     /// Display name. Lives in the core so every surface agrees.
     pub fn title(&self) -> &'static str {
         match self {
-            Category::Ghosts => "Ghosts",
+            Category::Ghosts => "Application leftovers",
             Category::Screenshots => "Screenshots",
-            Category::Installers => "Installers",
-            Category::HeavyStrays => "Heavy strays",
-            Category::Copies => "Copies",
-            Category::Caches => "Caches",
-            Category::DeveloperDebris => "Developer debris",
-            Category::Oddments => "Oddments",
+            Category::Installers => "Installers and archives",
+            Category::HeavyStrays => "Large files",
+            Category::Copies => "Duplicates",
+            Category::Caches => "Application caches",
+            Category::DeveloperDebris => "Developer builds",
+            Category::DevCaches => "Development caches",
+            Category::AgentLeftovers => "AI development leftovers",
+            Category::GameDev => "Game development",
+            Category::Games => "Uninstalled games",
+            Category::Temporary => "Temporary files",
+            Category::Oddments => "Other findings",
         }
     }
 }
@@ -159,12 +184,95 @@ pub enum RecommendedAction {
 pub enum TargetKind {
     File,
     Directory,
+    /// Several things below one folder, listed in [`Details::parts`]. The
+    /// folder itself holds more than Scuttle recognised and never moves.
+    Set,
+}
+
+/// One piece of a [`TargetKind::Set`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// Below the candidate's path, with `/` between names.
+    pub rel: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// What a thing costs once it is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cleanup {
+    /// Nothing uses it any more.
+    Obsolete,
+    /// It only makes later work faster, and fills up again by itself.
+    Cache,
+    /// The next build starts from the beginning.
+    Rebuild,
+    /// It has to be fetched from the internet again.
+    Download,
+}
+
+/// Three sizes that are easy to confuse; see `scanning::measure`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disk {
+    pub logical: u64,
+    pub allocated: u64,
+    pub reclaimable: u64,
+    /// Some of it could not be read, so each figure is a floor.
+    pub partial: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginKind {
+    Project,
+    Worktree,
+    Application,
+    Game,
+    Tool,
+    Folder,
+}
+
+/// The project, game, application or tool a finding belongs to, so related
+/// findings can be shown, sorted and set aside together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub kind: OriginKind,
+    pub name: String,
+    pub path: Option<PathBuf>,
+    /// "Rust and Bevy project", "Worktree of silakbo, on fix-audio".
+    pub detail: Option<String>,
+    /// Is it still being worked on? `None` when that means nothing here.
+    pub active: Option<bool>,
+    pub last_active_unix: Option<i64>,
+}
+
+/// What newer detectors know beyond the basics. Kept together so a finding
+/// from an older version simply has none of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    /// Its name within its origin: "Debug build" rather than "silakbo debug
+    /// build".
+    pub label: Option<String>,
+    pub origin: Option<Origin>,
+    pub disk: Option<Disk>,
+    pub cleanup: Option<Cleanup>,
+    /// What happens next time, in one sentence.
+    pub cost: Option<String>,
+    pub parts: Vec<Part>,
+    /// What has to be true again before a build folder may move.
+    pub facts: Option<Box<crate::workshop::Facts>>,
+    /// The newer copy that makes this one unnecessary, for as long as it is
+    /// there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<Box<GroupMember>>,
 }
 
 /// One more file in a group finding (duplicates, screenshot bursts). Members
 /// are siblings, not children: Scuttle never presumes which copy is the
 /// disposable one.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupMember {
     pub path: PathBuf,
     pub size: u64,
@@ -221,6 +329,16 @@ pub struct CleanupCandidate {
     /// again rather than trusting this copy.
     #[serde(default)]
     pub assessment: Assessment,
+    #[serde(default)]
+    pub details: Details,
+    /// Another finding that already includes all of this one. Worked out from
+    /// the paths whenever findings are listed together, never stored.
+    #[serde(default)]
+    pub within: Option<String>,
+    /// Things a person chose to keep that would move along with this one.
+    /// Filled in from their decisions whenever a finding is read.
+    #[serde(default)]
+    pub kept_inside: Vec<String>,
 }
 
 /// The whole footprint a finding covers.
@@ -242,19 +360,17 @@ pub struct StateFingerprint {
     pub size: u64,
     pub modified_unix: Option<i64>,
     pub is_dir: bool,
-    /// Directories: number of immediate children at scan time. Cheap, and
-    /// catches "the user started using this again".
-    pub child_count: Option<u64>,
+    /// When this was noted. Anything written, added or taken away inside a
+    /// folder after that is news. `None` for what an earlier version found.
+    #[serde(default)]
+    pub taken_ns: Option<i64>,
 }
 
 impl CleanupCandidate {
     pub fn size_human(&self) -> String {
         format!(
             "{}{}",
-            if self
-                .developer_artifact()
-                .is_some_and(|s| !s.output.complete)
-            {
+            if self.size_is_floor() {
                 "at least "
             } else {
                 ""
@@ -263,11 +379,23 @@ impl CleanupCandidate {
         )
     }
 
-    pub fn developer_artifact(&self) -> Option<&crate::detectors::developer::DeveloperArtifact> {
-        self.evidence.iter().find_map(|e| match &e.kind {
-            crate::evidence::EvidenceKind::DeveloperArtifact { state } => Some(state.as_ref()),
-            _ => None,
-        })
+    /// Could only part of it be measured?
+    pub fn size_is_floor(&self) -> bool {
+        self.details.disk.is_some_and(|d| d.partial)
+    }
+
+    /// The folders and files that would actually move. For anything but a
+    /// set, that is the candidate's own path.
+    pub fn moving_paths(&self) -> Vec<PathBuf> {
+        if self.target_kind == TargetKind::Set {
+            self.details
+                .parts
+                .iter()
+                .map(|part| self.path.join(&part.rel))
+                .collect()
+        } else {
+            vec![self.path.clone()]
+        }
     }
 
     /// A shared folder whose *contents* are what get cleaned: a cache root
@@ -280,10 +408,59 @@ impl CleanupCandidate {
         self.category == Category::Caches && self.target_kind == TargetKind::Directory
     }
 
-    /// Whether the user is allowed to move this into quarantine from the UI.
-    /// The backend re-derives this; it does not trust the frontend's copy.
-    pub fn is_actionable(&self) -> bool {
-        self.risk != Risk::Protected && self.recommended_action != RecommendedAction::InspectOnly
+    /// Found by something that can be asked again: before it moves, the same
+    /// rules run over the same place and have to reach the same answer. The
+    /// newer categories are always handled this way, so one without the facts
+    /// to repeat (an old finding, or a damaged one) is never acted on.
+    pub fn is_recognised(&self) -> bool {
+        self.details.facts.is_some()
+            || matches!(
+                self.category,
+                Category::DeveloperDebris
+                    | Category::DevCaches
+                    | Category::AgentLeftovers
+                    | Category::GameDev
+                    | Category::Games
+                    | Category::Temporary
+            )
+    }
+}
+
+/// A finding with nothing remarkable about it, for tests to change.
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+
+    pub fn candidate(id: &str, path: impl Into<PathBuf>) -> CleanupCandidate {
+        let path = path.into();
+        CleanupCandidate {
+            id: id.to_string(),
+            detector: "test".into(),
+            category: Category::Oddments,
+            target_kind: TargetKind::File,
+            display_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path,
+            associated_app: None,
+            size: 1,
+            group_bytes: 1,
+            confidence: Confidence::High,
+            risk: Risk::Low,
+            recommended_action: RecommendedAction::Quarantine,
+            evidence: Vec::new(),
+            remark: None,
+            modified_unix: None,
+            accessed_unix: None,
+            created_unix: None,
+            group: Vec::new(),
+            fingerprint: StateFingerprint::default(),
+            assessment: Assessment::default(),
+            details: Details::default(),
+            within: None,
+            kept_inside: Vec::new(),
+        }
     }
 }
 
@@ -333,20 +510,6 @@ mod tests {
     }
 
     #[test]
-    fn protected_findings_are_never_actionable() {
-        let mut c = candidate_fixture();
-        c.risk = Risk::Protected;
-        assert!(!c.is_actionable());
-    }
-
-    #[test]
-    fn inspect_only_findings_are_never_actionable() {
-        let mut c = candidate_fixture();
-        c.recommended_action = RecommendedAction::InspectOnly;
-        assert!(!c.is_actionable());
-    }
-
-    #[test]
     fn bytes_read_like_a_person_wrote_them() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(999), "999 B");
@@ -361,30 +524,5 @@ mod tests {
             assert_eq!(Category::from_slug(c.slug()), Some(c));
         }
         assert_eq!(Category::from_slug("nonsense"), None);
-    }
-
-    fn candidate_fixture() -> CleanupCandidate {
-        CleanupCandidate {
-            id: "x".into(),
-            detector: "test".into(),
-            category: Category::Oddments,
-            target_kind: TargetKind::File,
-            path: PathBuf::from("/tmp/x"),
-            display_name: "x".into(),
-            associated_app: None,
-            size: 1,
-            group_bytes: 1,
-            confidence: Confidence::High,
-            risk: Risk::Low,
-            recommended_action: RecommendedAction::Quarantine,
-            evidence: vec![],
-            remark: None,
-            modified_unix: None,
-            accessed_unix: None,
-            created_unix: None,
-            group: vec![],
-            fingerprint: StateFingerprint::default(),
-            assessment: Default::default(),
-        }
     }
 }

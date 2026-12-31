@@ -82,32 +82,161 @@ impl Identity {
 }
 
 pub(crate) fn nanos(time: io::Result<SystemTime>) -> Option<i64> {
-    time.ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .and_then(|d| i64::try_from(d.as_nanos()).ok())
+    time.ok().and_then(crate::clock::unix_ns)
 }
 
-fn kind_of(meta: &std::fs::Metadata) -> EntryKind {
-    let file_type = meta.file_type();
-    if file_type.is_symlink() {
-        return EntryKind::Link;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return EntryKind::Link;
-        }
-    }
-    if file_type.is_dir() {
-        EntryKind::Dir
-    } else if file_type.is_file() {
-        EntryKind::File
-    } else {
-        EntryKind::Other
-    }
+/// The parts of a file's metadata Scuttle compares and adds up.
+///
+/// Implemented for the standard library's metadata and for a directory walk's.
+/// The walk reads each entry through its open parent directory, so an entry
+/// swapped for a link part-way through is seen as the link it became.
+pub trait Stat {
+    fn kind(&self) -> EntryKind;
+    fn logical(&self) -> u64;
+    fn modified_ns(&self) -> Option<i64>;
+    fn created_ns(&self) -> Option<i64>;
+    /// When the system last noted a change to the file itself. Something moved
+    /// here keeps the date of its contents, but on Unix the move is noted, and
+    /// nobody can set that date. Windows only tells when the file was made.
+    fn noted_ns(&self) -> Option<i64>;
+    /// `(device, inode)`. Windows needs an open handle for the equivalent, so
+    /// there it comes from [`file_id_of_path`].
+    #[cfg(unix)]
+    fn device_inode(&self) -> (u64, u64);
+    /// Names pointing at this file's data. One when the platform does not say
+    /// without opening the file.
+    fn links(&self) -> u64;
+    /// Bytes set aside on disk, when the metadata carries them.
+    fn allocated(&self) -> Option<u64>;
+    /// The contents live in a cloud provider and reading them would download
+    /// them. Such a file occupies nothing here.
+    fn is_placeholder(&self) -> bool;
 }
+
+#[cfg(unix)]
+macro_rules! unix_stat {
+    ($meta:ty, $ext:path) => {
+        impl Stat for $meta {
+            fn kind(&self) -> EntryKind {
+                let file_type = self.file_type();
+                if file_type.is_symlink() {
+                    EntryKind::Link
+                } else if file_type.is_dir() {
+                    EntryKind::Dir
+                } else if file_type.is_file() {
+                    EntryKind::File
+                } else {
+                    EntryKind::Other
+                }
+            }
+            fn logical(&self) -> u64 {
+                self.len()
+            }
+            fn modified_ns(&self) -> Option<i64> {
+                nanos(self.modified())
+            }
+            fn created_ns(&self) -> Option<i64> {
+                nanos(self.created())
+            }
+            fn noted_ns(&self) -> Option<i64> {
+                use $ext as Ext;
+                Ext::ctime(self)
+                    .checked_mul(1_000_000_000)?
+                    .checked_add(Ext::ctime_nsec(self))
+            }
+            fn device_inode(&self) -> (u64, u64) {
+                use $ext as Ext;
+                (Ext::dev(self), Ext::ino(self))
+            }
+            fn links(&self) -> u64 {
+                use $ext as Ext;
+                Ext::nlink(self)
+            }
+            fn allocated(&self) -> Option<u64> {
+                use $ext as Ext;
+                // `st_blocks` counts 512-byte units whatever the block size.
+                Some(Ext::blocks(self).saturating_mul(512))
+            }
+            fn is_placeholder(&self) -> bool {
+                // An evicted cloud file keeps its length and gives up its
+                // blocks. A sparse or empty file can look the same, and for
+                // both the honest answer is that it holds no space here.
+                self.is_file() && self.len() > 0 && Stat::allocated(self) == Some(0)
+            }
+        }
+    };
+}
+
+#[cfg(unix)]
+unix_stat!(std::fs::Metadata, std::os::unix::fs::MetadataExt);
+#[cfg(unix)]
+unix_stat!(walkdir::Metadata, walkdir::os::unix::MetadataExt);
+
+#[cfg(windows)]
+macro_rules! windows_stat {
+    ($meta:ty, $ext:path) => {
+        impl Stat for $meta {
+            fn kind(&self) -> EntryKind {
+                use $ext as Ext;
+                const REPARSE_POINT: u32 = 0x400;
+                // Cloud placeholders are reparse points as well. They stay
+                // links here on purpose: moving one could download it, or
+                // remove it from the other end.
+                if self.file_type().is_symlink() || Ext::file_attributes(self) & REPARSE_POINT != 0
+                {
+                    EntryKind::Link
+                } else if self.file_type().is_dir() {
+                    EntryKind::Dir
+                } else if self.file_type().is_file() {
+                    EntryKind::File
+                } else {
+                    EntryKind::Other
+                }
+            }
+            fn logical(&self) -> u64 {
+                self.len()
+            }
+            fn modified_ns(&self) -> Option<i64> {
+                nanos(self.modified())
+            }
+            fn created_ns(&self) -> Option<i64> {
+                nanos(self.created())
+            }
+            fn noted_ns(&self) -> Option<i64> {
+                self.created_ns()
+            }
+            fn links(&self) -> u64 {
+                1
+            }
+            fn allocated(&self) -> Option<u64> {
+                use $ext as Ext;
+                const SPARSE: u32 = 0x200;
+                const COMPRESSED: u32 = 0x800;
+                // Only a sparse or compressed file is worth a second question;
+                // for the rest the length is close enough to say so.
+                if self.is_placeholder() {
+                    Some(0)
+                } else if Ext::file_attributes(self) & (SPARSE | COMPRESSED) != 0 {
+                    None
+                } else {
+                    Some(self.len())
+                }
+            }
+            fn is_placeholder(&self) -> bool {
+                use $ext as Ext;
+                const OFFLINE: u32 = 0x1000;
+                const RECALL_ON_OPEN: u32 = 0x0004_0000;
+                const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+                Ext::file_attributes(self) & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+            }
+        }
+    };
+}
+
+#[cfg(windows)]
+windows_stat!(std::fs::Metadata, std::os::windows::fs::MetadataExt);
+#[cfg(windows)]
+windows_stat!(walkdir::Metadata, walkdir::os::windows::MetadataExt);
 
 /// Describe whatever is at `path`, never following a link.
 pub fn identity_of(path: &Path) -> io::Result<Identity> {
@@ -116,30 +245,121 @@ pub fn identity_of(path: &Path) -> io::Result<Identity> {
 }
 
 /// Build an identity from metadata already in hand (a directory walk has it).
-pub fn identity_from(path: &Path, meta: &std::fs::Metadata) -> Identity {
+pub fn identity_from(path: &Path, meta: &impl Stat) -> Identity {
     Identity {
         file_id: file_id(path, meta),
-        size: meta.len(),
-        mtime_ns: nanos(meta.modified()),
-        created_ns: nanos(meta.created()),
-        kind: kind_of(meta),
+        size: meta.logical(),
+        mtime_ns: meta.modified_ns(),
+        created_ns: meta.created_ns(),
+        kind: meta.kind(),
     }
 }
 
 #[cfg(unix)]
-fn file_id(_path: &Path, meta: &std::fs::Metadata) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    Some(format!("{}:{}", meta.dev(), meta.ino()))
+fn file_id(_path: &Path, meta: &impl Stat) -> Option<String> {
+    let (device, inode) = meta.device_inode();
+    Some(format!("{device}:{inode}"))
 }
 
 #[cfg(windows)]
-fn file_id(path: &Path, _meta: &std::fs::Metadata) -> Option<String> {
+fn file_id(path: &Path, _meta: &impl Stat) -> Option<String> {
     win::file_id(path)
 }
 
-#[cfg(not(any(unix, windows)))]
-fn file_id(_path: &Path, _meta: &std::fs::Metadata) -> Option<String> {
-    None
+/// Bytes set aside on disk for a file.
+pub fn allocated(path: &Path, meta: &impl Stat) -> u64 {
+    // A sparse or compressed file on Windows has to be asked about again.
+    #[cfg(windows)]
+    let asked = || win::compressed_size(path);
+    #[cfg(not(windows))]
+    let asked = || {
+        let _ = path;
+        None
+    };
+    meta.allocated().or_else(asked).unwrap_or(meta.logical())
+}
+
+/// Data that more than one file, or more than one name, stands for. Removing
+/// one of them gives nothing back while another is left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shared {
+    pub volume: u64,
+    pub data: u64,
+    /// How many stand for it, this one included.
+    pub among: u64,
+}
+
+/// Is this file one of several that share the same data? Several names for one
+/// file do. On macOS so do clones, which is what copying makes there, and what
+/// some package managers fill a project's folder with.
+#[cfg(unix)]
+pub fn shared(path: &Path, meta: &impl Stat) -> Option<Shared> {
+    let (volume, inode) = meta.device_inode();
+    let (data, among) = match meta.links() {
+        names if names > 1 => (inode, names),
+        #[cfg(target_os = "macos")]
+        _ if meta.logical() > 0 => mac::clones(path)?,
+        _ => return None,
+    };
+    let _ = path;
+    (among > 1).then_some(Shared {
+        volume,
+        data,
+        among,
+    })
+}
+
+/// Windows only tells an open handle how many names a file has. That is worth
+/// a question for files big enough to change the answer.
+#[cfg(windows)]
+pub fn shared(path: &Path, meta: &impl Stat) -> Option<Shared> {
+    const WORTH_ASKING: u64 = 1024 * 1024;
+    if meta.logical() < WORTH_ASKING {
+        return None;
+    }
+    win::link_count(path).filter(|shared| shared.among > 1)
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    const CLONE_COUNT: u32 = 0x1000;
+
+    #[repr(C, packed(4))]
+    struct Answer {
+        length: u32,
+        given: libc::attribute_set_t,
+        data: u64,
+        among: u32,
+    }
+
+    /// Which data a file stands for, and how many files stand for all of it.
+    pub fn clones(path: &Path) -> Option<(u64, u64)> {
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: zeroed is valid for both; they hold only integers.
+        let mut question: libc::attrlist = unsafe { std::mem::zeroed() };
+        let mut answer: Answer = unsafe { std::mem::zeroed() };
+        question.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        question.commonattr = libc::ATTR_CMN_RETURNED_ATTRS;
+        question.forkattr = libc::ATTR_CMNEXT_CLONEID | CLONE_COUNT;
+        // SAFETY: the name is NUL-terminated, and the length given is that of
+        // the buffer, which every requested attribute fits in.
+        let failed = unsafe {
+            libc::getattrlist(
+                name.as_ptr(),
+                std::ptr::from_mut(&mut question).cast(),
+                std::ptr::from_mut(&mut answer).cast(),
+                std::mem::size_of::<Answer>(),
+                libc::FSOPT_NOFOLLOW | libc::FSOPT_ATTR_CMN_EXTENDED | libc::FSOPT_PACK_INVAL_ATTRS,
+            )
+        } != 0;
+        let given = answer.given;
+        // A drive that has no clones answers nothing.
+        (!failed && given.forkattr == question.forkattr)
+            .then_some((answer.data, u64::from(answer.among)))
+    }
 }
 
 /// Open a file for reading without following a link at the final component.
@@ -228,6 +448,14 @@ pub fn remove_verified(path: &Path, expected: &Identity) -> io::Result<()> {
     imp::remove_verified(path, expected)
 }
 
+/// Keep a folder out of sight where a leading dot does not do that already.
+pub fn hide(path: &Path) {
+    #[cfg(windows)]
+    win::hide(path);
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
 /// Marker error text used when the object at a path was not what was recorded.
 pub const REPLACED: &str = "the file was replaced after it was checked";
 
@@ -294,8 +522,7 @@ pub struct PinnedDir {
 #[cfg(not(unix))]
 impl PinnedDir {
     pub fn open(path: &Path) -> io::Result<PinnedDir> {
-        let meta = std::fs::symlink_metadata(path)?;
-        if kind_of(&meta) != EntryKind::Dir {
+        if identity_of(path)?.kind != EntryKind::Dir {
             return Err(replaced_error());
         }
         Ok(PinnedDir {
@@ -518,28 +745,19 @@ mod pinned {
             if !unsupported {
                 return Err(err);
             }
-            // As in `rename_noreplace`: link cannot replace, so for a plain
-            // file it is the same guarantee in two steps.
             let from = self.cname()?;
-            // SAFETY: valid strings and descriptor for both calls.
-            unsafe {
-                if libc::linkat(
-                    self.dirfd(),
-                    from.as_ptr(),
-                    libc::AT_FDCWD,
-                    c_to.as_ptr(),
-                    0,
-                ) != 0
-                {
-                    return Err(io::Error::last_os_error());
+            let is_dir = self.identity()?.kind == EntryKind::Dir;
+            imp::reserve_then_rename(to, is_dir, || {
+                // SAFETY: valid strings and descriptor for the call.
+                let rc = unsafe {
+                    libc::renameat(self.dirfd(), from.as_ptr(), libc::AT_FDCWD, c_to.as_ptr())
+                };
+                if rc == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
                 }
-                if libc::unlinkat(self.dirfd(), from.as_ptr(), 0) != 0 {
-                    let unlink_err = io::Error::last_os_error();
-                    let _ = std::fs::remove_file(to);
-                    return Err(unlink_err);
-                }
-            }
-            Ok(())
+            })
         }
     }
 
@@ -681,23 +899,36 @@ mod imp {
             return Err(err);
         }
 
-        // The filesystem cannot rename without replacing. `link` cannot
-        // replace either, so for a plain file it gives the same guarantee in
-        // two steps: publish the new name, then drop the old one.
-        let meta = std::fs::symlink_metadata(from)?;
-        if !meta.file_type().is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this filesystem cannot move a folder without risking an overwrite",
-            ));
+        let is_dir = std::fs::symlink_metadata(from)?.file_type().is_dir();
+        reserve_then_rename(to, is_dir, || std::fs::rename(from, to))
+    }
+
+    /// For filesystems that cannot rename without replacing, which is what
+    /// most sticks and external drives are formatted with. The new name is
+    /// taken first, by creating something empty that fails if anything is
+    /// there, and the rename then replaces exactly that.
+    pub fn reserve_then_rename(
+        to: &Path,
+        is_dir: bool,
+        rename: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if is_dir {
+            std::fs::create_dir(to)?;
+            // Renaming onto a folder only ever succeeds if that is empty.
+            rename().inspect_err(|_| {
+                let _ = std::fs::remove_dir(to);
+            })
+        } else {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(to)?;
+            rename().inspect_err(|_| {
+                if std::fs::symlink_metadata(to).is_ok_and(|m| m.is_file() && m.len() == 0) {
+                    let _ = std::fs::remove_file(to);
+                }
+            })
         }
-        std::fs::hard_link(from, to)?;
-        if let Err(err) = std::fs::remove_file(from) {
-            // Leave exactly one name behind: the original.
-            let _ = std::fs::remove_file(to);
-            return Err(err);
-        }
-        Ok(())
     }
 
     /// Put something back under a name inside an open directory, without
@@ -855,9 +1086,9 @@ mod win {
 
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Storage::FileSystem::{
-        FileDispositionInfo, FileRenameInfo, GetFileInformationByHandle, MoveFileExW,
-        SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_DISPOSITION_INFO,
-        FILE_RENAME_INFO,
+        FileDispositionInfo, FileRenameInfo, GetCompressedFileSizeW, GetFileInformationByHandle,
+        MoveFileExW, SetFileAttributesW, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_ATTRIBUTE_HIDDEN, FILE_DISPOSITION_INFO, FILE_RENAME_INFO, INVALID_FILE_SIZE,
     };
 
     const DELETE: u32 = 0x0001_0000;
@@ -891,6 +1122,14 @@ mod win {
             return PathBuf::from(format!(r"\\?\UNC\{rest}"));
         }
         PathBuf::from(format!(r"\\?\{text}"))
+    }
+
+    pub fn hide(path: &Path) {
+        let wide = wide(path);
+        // SAFETY: a NUL-terminated string that lives through the call.
+        unsafe {
+            SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_HIDDEN);
+        }
     }
 
     fn wide(path: &Path) -> Vec<u16> {
@@ -927,23 +1166,48 @@ mod win {
     }
 
     pub fn file_id(path: &Path) -> Option<String> {
-        let handle = OpenOptions::new()
-            .access_mode(FILE_READ_ATTRIBUTES)
-            .share_mode(FILE_SHARE_ALL)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(verbatim(path))
-            .ok()?;
-        file_id_of_handle(&handle)
+        file_id_of_handle(&open_to_describe(path)?)
     }
 
-    pub fn file_id_of_handle(handle: &File) -> Option<String> {
+    fn describe(handle: &File) -> Option<BY_HANDLE_FILE_INFORMATION> {
         // SAFETY: zeroed is a valid BY_HANDLE_FILE_INFORMATION, and the handle
         // is open for the duration of the call.
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         let ok = unsafe { GetFileInformationByHandle(handle.as_raw_handle() as HANDLE, &mut info) };
-        if ok == 0 {
+        (ok != 0).then_some(info)
+    }
+
+    fn open_to_describe(path: &Path) -> Option<File> {
+        OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_ALL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(verbatim(path))
+            .ok()
+    }
+
+    pub fn link_count(path: &Path) -> Option<super::Shared> {
+        let info = describe(&open_to_describe(path)?)?;
+        Some(super::Shared {
+            volume: u64::from(info.dwVolumeSerialNumber),
+            data: u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+            among: u64::from(info.nNumberOfLinks),
+        })
+    }
+
+    pub fn compressed_size(path: &Path) -> Option<u64> {
+        let name = wide(path);
+        let mut high = 0u32;
+        // SAFETY: the buffer is NUL-terminated and `high` outlives the call.
+        let low = unsafe { GetCompressedFileSizeW(name.as_ptr(), &mut high) };
+        if low == INVALID_FILE_SIZE && io::Error::last_os_error().raw_os_error().unwrap_or(0) != 0 {
             return None;
         }
+        Some(u64::from(high) << 32 | u64::from(low))
+    }
+
+    pub fn file_id_of_handle(handle: &File) -> Option<String> {
+        let info = describe(handle)?;
         Some(format!(
             "{:x}:{:x}{:08x}",
             info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow

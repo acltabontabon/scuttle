@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 
-import { bytes, daysUntil, shortPath } from '@/lib/format'
-import type { QuarantineRecord } from '@/lib/types'
+import { bytes, count, daysUntil, shortPath } from '@/lib/format'
+import type { HeldItem } from '@/lib/types'
+import { Tick } from '@/components/Tick'
 import { Glyph } from '@/visuals/Glyph'
 
 import styles from './Drawer.module.css'
@@ -9,71 +10,81 @@ import styles from './Drawer.module.css'
 /**
  * One thing filed in the drawer.
  *
- * Split out from the drawer itself because each slip now owns real state: an
- * operation in flight, a confirmation, a failure that belongs beside the item
- * it happened to rather than in a toast at the edge of the screen.
+ * Split out from the drawer itself because each slip owns real state: an
+ * operation in flight, and a failure that belongs beside the item it happened
+ * to rather than in a toast at the edge of the screen.
  */
 interface DrawerItemProps {
-  item: QuarantineRecord
+  item: HeldItem
   /** Staggers the settling animation. */
   index: number
-  onRestore: (id: string) => Promise<boolean>
-  onDelete: (id: string) => Promise<boolean>
+  picked: boolean
+  onPick: () => void
+  onRestore: (ids: string[]) => Promise<boolean>
+  /** Opens the sheet that says what removing it means. Removes nothing. */
+  onRemove: (id: string) => void
 }
 
-type Busy = 'restoring' | 'deleting' | null
-
-export function DrawerItem({ item, index, onRestore, onDelete }: DrawerItemProps) {
-  const [busy, setBusy] = useState<Busy>(null)
-  const [confirming, setConfirming] = useState(false)
-  const [failure, setFailure] = useState<string | null>(null)
+export function DrawerItem({ item, index, picked, onPick, onRestore, onRemove }: DrawerItemProps) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
   const [showPath, setShowPath] = useState(false)
   const card = useRef<HTMLLIElement>(null)
 
   const left = daysUntil(item.expires_unix)
+  // Started to go for good and not finished: what is left is not worth
+  // putting back, so finishing is all there is to do.
+  const leaving = item.status === 'removing'
+  const inside = item.item_count ?? 0
 
   /**
    * Nothing is claimed before it has happened, and nothing can be asked for
    * twice: the control stays disabled until the core has answered. If it
    * answers badly the item is still here, so the reason belongs here too.
    */
-  const run = async (what: Exclude<Busy, null>, work: () => Promise<boolean>) => {
+  const putBack = async () => {
     if (busy) return
-    setBusy(what)
-    setFailure(null)
-    const ok = await work()
+    setBusy(true)
+    setFailed(false)
+    const ok = await onRestore([item.id])
     if (!ok) {
-      setFailure(
-        what === 'restoring' ? 'Could not put that back.' : 'Could not delete that.',
-      )
+      setFailed(true)
       // Focus would otherwise be lost on a control that is about to re-enable
       // under a message nobody was told about.
       card.current?.focus()
     }
-    setBusy(null)
+    setBusy(false)
   }
 
   return (
     <li
       ref={card}
       className={styles.card}
-      data-busy={busy ?? undefined}
+      data-busy={busy || !item.connected || undefined}
+      data-picked={picked || undefined}
       tabIndex={-1}
       style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}
     >
       <span className={styles.cardGlyph}>
         <Glyph category={item.category} size={22} />
+        {item.connected && (
+          <Tick
+            checked={picked}
+            disabled={busy}
+            label={`Select ${item.display_name}`}
+            onClick={onPick}
+          />
+        )}
       </span>
       <span className={styles.cardName} title={item.display_name}>
         {item.display_name}
       </span>
       <span className={styles.cardSize}>
         {bytes(item.size)}
-        {item.mode === 'contents' && (item.item_count ?? 0) > 0 && (
+        {inside > 1 && (item.mode === 'contents' || item.mode === 'parts') && (
           <span className={styles.cardCount}>
             {' · '}
-            {(item.item_count ?? 0).toLocaleString('en-US')}{' '}
-            {item.item_count === 1 ? 'file' : 'files'}
+            {count(inside, item.mode === 'parts' ? 'piece' : 'file')}
           </span>
         )}
       </span>
@@ -93,7 +104,7 @@ export function DrawerItem({ item, index, onRestore, onDelete }: DrawerItemProps
         >
           from {showPath ? item.original_path : shortPath(item.original_path)}
         </button>
-        {item.keep === false ? (
+        {leaving ? null : item.keep === false ? (
           <span className={styles.cardExpiry} data-state={expiryState(left)}>
             {expiryLabel(left)}
           </span>
@@ -104,56 +115,46 @@ export function DrawerItem({ item, index, onRestore, onDelete }: DrawerItemProps
         )}
       </span>
 
-      <span className={styles.cardActions}>
-        <button
-          className={styles.restore}
-          disabled={busy !== null}
-          onClick={() => void run('restoring', () => onRestore(item.id))}
-        >
-          {busy === 'restoring' ? 'Putting it back…' : 'Put it back'}
-        </button>
-        <button
-          className={styles.forever}
-          disabled={busy !== null}
-          onClick={() => setConfirming(true)}
-          aria-label={`Delete ${item.display_name} permanently`}
-        >
-          {busy === 'deleting' ? 'Deleting…' : 'Delete permanently'}
-        </button>
-      </span>
+      {item.connected ? (
+        <span className={styles.cardActions}>
+          {!leaving && (
+            <button className={styles.restore} disabled={busy} onClick={() => void putBack()}>
+              {busy ? 'Putting it back…' : 'Put it back'}
+            </button>
+          )}
+          <button
+            className={styles.forever}
+            disabled={busy}
+            onClick={() => onRemove(item.id)}
+            aria-label={`Remove ${item.display_name} for good`}
+          >
+            {leaving ? 'Finish removing…' : 'Remove for good…'}
+          </button>
+        </span>
+      ) : (
+        <p className={styles.cardAttention}>
+          On a drive that is not connected. Connect it to put this back or remove it.
+        </p>
+      )}
+
+      {leaving && (
+        <p className={styles.cardAttention}>
+          Only part of this could be removed, because something in it would not go. What is left no
+          longer works on its own.
+        </p>
+      )}
 
       {item.attention && (
         <p className={styles.cardAttention}>
-          A move into the drawer was interrupted, and Scuttle kept everything it was not sure
+          A move to the Drawer was interrupted, and Scuttle kept everything it was not sure
           about. Nothing was deleted, and the originals were left where they were.
         </p>
       )}
 
-      {failure && (
+      {failed && (
         <p className={styles.cardFailure} role="status">
-          {failure} It is still here.
+          Could not put that back. It is still here.
         </p>
-      )}
-
-      {confirming && (
-        <div className={styles.confirm} role="alertdialog">
-          <span className={styles.confirmText}>
-            Delete {item.display_name} permanently? It does not go to the Trash and
-            cannot be recovered.
-          </span>
-          <button
-            className={styles.confirmYes}
-            onClick={() => {
-              setConfirming(false)
-              void run('deleting', () => onDelete(item.id))
-            }}
-          >
-            Delete permanently
-          </button>
-          <button className={styles.confirmNo} onClick={() => setConfirming(false)}>
-            Cancel
-          </button>
-        </div>
       )}
     </li>
   )

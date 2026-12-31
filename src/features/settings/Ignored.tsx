@@ -1,21 +1,25 @@
 import { useState } from 'react'
 
+import { allOf } from '@/lib/format'
 import { api } from '@/lib/ipc'
 import type { IgnoredEntry } from '@/lib/types'
 
 import styles from './Settings.module.css'
 
 /**
- * Things Scuttle has been told not to mention.
+ * What Scuttle has been told: things to keep, and things not to mention.
  *
- * The old version offered "Clear the list" over a list nobody could see: no
- * count, no contents, and no way to undo one decision without undoing all of
- * them. It stayed available when there was nothing to clear, too.
- *
- * None of this touches a file. An ignore is a note saying "do not bring this
- * up again", so removing one only makes the thing eligible to appear in the
- * next rummage.
+ * None of this touches a file. Each is a note saying "do not bring this up
+ * again", so taking one back only makes the thing eligible to appear in the
+ * next rummage. Every decision can be seen and undone on its own.
  */
+const KIND: Record<IgnoredEntry['kind'], string> = {
+  path: 'never mentioned',
+  app: 'app, never mentioned',
+  category: 'kind, never looked for',
+  kept: 'kept, until it changes',
+}
+
 export function Ignored({
   entries,
   failed = false,
@@ -52,7 +56,7 @@ export function Ignored({
       onChanged()
       say('Scuttle has a clean slate again.')
     } catch {
-      say('Could not clear ignored items. Try again.', { tone: 'warn' })
+      say('Could not take those back. Try again.', { tone: 'warn' })
     } finally {
       setBusy(null)
     }
@@ -60,18 +64,18 @@ export function Ignored({
 
   return (
     <section className={styles.group}>
-      <h3 className={styles.groupTitle}>Ignored items</h3>
+      <h3 className={styles.groupTitle}>Kept and ignored</h3>
 
       {failed ? (
         <p className={styles.trouble} role="alert">
-          Could not load ignored items.{' '}
+          Could not load what you kept and ignored.{' '}
           <button className={styles.link} onClick={onChanged}>Try again</button>
         </p>
       ) : count === 0 ? (
         <p className={styles.rowHint}>
           {entries === null
             ? 'Looking…'
-            : 'Nothing ignored. Anything you tell Scuttle to forget will be listed here.'}
+            : 'Nothing yet. Anything you keep, or tell Scuttle to ignore, is listed here so you can change your mind.'}
         </p>
       ) : (
         <>
@@ -81,8 +85,8 @@ export function Ignored({
                 {count} {count === 1 ? 'thing' : 'things'} Scuttle will not mention
               </div>
               <p className={styles.rowHint}>
-                They may turn up again in the next rummage once they stop being
-                ignored. No files are affected either way.
+                Take one back and it may turn up in the next rummage again. No files are
+                affected either way.
               </p>
             </div>
             <button
@@ -102,30 +106,31 @@ export function Ignored({
                     <span className={styles.ignoreLabel} title={entry.label}>
                       {entry.label}
                     </span>
-                    <span className={styles.ignoreKind}>{entry.kind}</span>
+                    <span className={styles.ignoreKind}>{KIND[entry.kind]}</span>
                     <button
                       className={styles.link}
                       disabled={busy !== null}
                       onClick={() => void stop(entry)}
+                      aria-label={`Take back ${entry.label}`}
                     >
-                      {busy === entry.value ? 'Stopping…' : 'Stop ignoring'}
+                      {busy === entry.value ? 'One moment…' : 'Take it back'}
                     </button>
                   </li>
                 ))}
               </ul>
 
-              <div className={styles.row}>
-                <div className={styles.rowText} />
-                {/* Named for what it does, and gone entirely when there is
-                    nothing for it to do. */}
-                <button
-                  className={`${styles.link} ${styles.danger}`}
-                  disabled={busy !== null}
-                  onClick={() => void clear()}
-                >
-                  Stop ignoring all {count}
-                </button>
-              </div>
+              {count > 1 && (
+                <div className={styles.row}>
+                  <div className={styles.rowText} />
+                  <button
+                    className={`${styles.link} ${styles.danger}`}
+                    disabled={busy !== null}
+                    onClick={() => void clear()}
+                  >
+                    Take back {allOf(count)}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </>

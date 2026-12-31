@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { useStore } from '@/app/store'
-import { findingBytes, shortPath, whenish } from '@/lib/format'
+import { useModal } from '@/components/useModal'
+import { LEVEL_MEANING, LEVEL_NAME, levelOf } from '@/features/findings/levels'
+import { allOf, bytes, capital, findingBytes, shortPath, whenish } from '@/lib/format'
+import { platform } from '@/lib/platform'
 import type { Candidate } from '@/lib/types'
-import {
-  ACTION_MEANING,
-  ACTION_WORD,
-  CONFIDENCE_WORD,
-  RISK_MEANING,
-  RISK_WORD,
-} from '@/visuals/CategoryMeta'
+import { CONFIDENCE_WORD, RISK_MEANING, RISK_WORD } from '@/visuals/CategoryMeta'
 import { Glyph } from '@/visuals/Glyph'
 
 import styles from './Detail.module.css'
+
+/** How many pieces of a finding are named before the rest are only counted. */
+const PIECES = 40
 
 /**
  * One finding, in full.
@@ -25,66 +25,26 @@ import styles from './Detail.module.css'
  * verdict, soften a warning or invent a reason.
  */
 export function Detail() {
-  const { detail, openDetail, quarantine, keep, ignore, reveal } = useStore()
-  // Keyed by finding rather than a bare boolean: opening a different finding
-  // then closes the menu by construction, with no effect to reset it.
-  const [menuOpenFor, setMenuOpenFor] = useState<string | null>(null)
-  const closeRef = useRef<HTMLButtonElement>(null)
-  const sheetRef = useRef<HTMLElement>(null)
-  const returnFocusTo = useRef<HTMLElement | null>(null)
+  const { detail } = useStore()
+  // Every opening is a sheet of its own, so nothing left open in one is open
+  // in the next.
+  return detail && <Sheet key={detail.id} detail={detail} />
+}
 
-  // Escape closes the sheet, and focus stays inside it while it is open. A
-  // dialog that announces `aria-modal` and then lets Tab wander into the
-  // greyed-out page behind it is worse than one that does not announce it.
-  useEffect(() => {
-    if (!detail) return
-    // Remember where focus came from, so closing the sheet puts it back on the
-    // row that opened it rather than dropping it on the body.
-    returnFocusTo.current = document.activeElement as HTMLElement | null
-    closeRef.current?.focus()
+function Sheet({ detail }: { detail: Candidate }) {
+  const { openDetail, quarantine, keep, ignore, reveal, moving } = useStore()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const sheet = useModal<HTMLElement>(detail.id, () =>
+    menuOpen ? setMenuOpen(false) : openDetail(null),
+  )
 
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMenuOpenFor(null)
-        openDetail(null)
-        return
-      }
-      if (event.key !== 'Tab' || !sheetRef.current) return
-
-      const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-      )
-      if (focusable.length === 0) return
-      const first = focusable[0]!
-      const last = focusable[focusable.length - 1]!
-
-      if (!sheetRef.current.contains(document.activeElement)) {
-        event.preventDefault()
-        first.focus()
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      returnFocusTo.current?.focus?.()
-    }
-  }, [detail, openDetail])
-
-  if (!detail) return null
-
-  const menuOpen = menuOpenFor === detail.id
-  const eligibility = detail.assessment?.eligibility ?? 'by_choice'
+  const level = levelOf(detail)
+  const { eligibility, cautions, blocked } = detail.assessment
+  const { origin, cost, parts, disk } = detail.details
   // Anything not blocked can be chosen from here. An application folder can
   // too — this is the one place a single item is chosen on its own — but it
   // says what it is, and the review that follows says it again.
-  const actionable = eligibility !== 'blocked' && detail.risk !== 'protected'
+  const actionable = level !== 'protected'
   const application = eligibility === 'explicit_only'
   const positive = detail.evidence.filter((e) => !e.negative)
   const negative = detail.evidence.filter((e) => e.negative)
@@ -93,7 +53,7 @@ export function Detail() {
     <>
       <div className={styles.scrim} onClick={() => openDetail(null)} />
       <aside
-        ref={sheetRef}
+        ref={sheet}
         className={styles.sheet}
         role="dialog"
         aria-modal="true"
@@ -106,12 +66,13 @@ export function Detail() {
           <div className={styles.headText}>
             <h2 className={styles.name}>{detail.display_name}</h2>
             <p className={styles.category}>
-              {detail.target_kind === 'directory' ? 'Folder' : 'File'}
-              {detail.associated_app && ` · ${detail.associated_app}`}
+              {[SHAPE[detail.target_kind], origin?.detail ?? detail.associated_app]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
           </div>
           <button
-            ref={closeRef}
+            data-autofocus
             className={styles.close}
             onClick={() => openDetail(null)}
             aria-label="Close"
@@ -121,22 +82,19 @@ export function Detail() {
         </header>
 
         <div className={styles.body}>
-          {detail.remark && <p className={styles.remark}>{detail.remark}</p>}
-
           <div className={styles.verdict}>
             <div className={styles.verdictItem}>
-              <span className={styles.verdictLabel}>Confidence</span>
-              <span className={styles.verdictValue}>
-                {CONFIDENCE_WORD[detail.confidence]}
+              <span className={styles.verdictValue} data-level={level}>
+                {LEVEL_NAME[level]}
               </span>
+              <span className={styles.verdictMeaning}>{LEVEL_MEANING[level]}</span>
             </div>
             <div className={styles.verdictItem}>
-              <span className={styles.verdictLabel}>Risk</span>
-              <span className={styles.verdictValue} data-risk={detail.risk}>
-                {RISK_WORD[detail.risk]}
+              <span className={styles.verdictSize}>{findingBytes(detail)}</span>
+              <span className={styles.verdictMeaning}>
+                {actionable ? 'would come back' : 'on the disk'}
               </span>
             </div>
-            <p className={styles.verdictMeaning}>{RISK_MEANING[detail.risk]}</p>
           </div>
 
           {/*
@@ -145,7 +103,7 @@ export function Detail() {
           */}
           {!actionable && (
             <p className={styles.notice}>
-              {detail.assessment?.blocked ??
+              {blocked ??
                 'This is in a location Scuttle will not touch. It is shown here so you know it exists.'}
             </p>
           )}
@@ -156,96 +114,115 @@ export function Detail() {
               application will probably stop working until you put it back.
             </p>
           )}
-          {actionable && !application && (detail.assessment?.cautions.length ?? 0) > 0 && (
+          {actionable && !application && cautions.length > 0 && (
             <ul className={styles.cautionList}>
-              {detail.assessment.cautions.map((caution) => (
+              {cautions.map((caution) => (
                 <li key={caution.kind}>{caution.detail}</li>
               ))}
             </ul>
           )}
 
+          {detail.remark && <p className={styles.remark}>{detail.remark}</p>}
+
+          {cost && actionable && (
+            <section className={styles.section}>
+              <h3 className={styles.sectionTitle}>If it goes</h3>
+              <p className={styles.cost}>{cost}</p>
+            </section>
+          )}
+
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>Why Scuttle noticed</h3>
-            <ul className={styles.evidence}>
-              {positive.map((reason, index) => (
-                <li
-                  key={`${reason.summary}-${index}`}
-                  className={styles.reason}
-                  data-negative="false"
-                >
-                  <span className={styles.mark} aria-hidden="true">
-                    ✓
-                  </span>
-                  <span className={styles.reasonText}>{reason.summary}</span>
-                </li>
-              ))}
-            </ul>
+            <Reasons of={positive} mark="✓" />
           </section>
 
           {negative.length > 0 && (
             <section className={styles.section}>
               <h3 className={styles.sectionTitle}>Reasons to leave it alone</h3>
-              <ul className={styles.evidence}>
-                {negative.map((reason, index) => (
-                  <li
-                    key={`${reason.summary}-${index}`}
-                    className={styles.reason}
-                    data-negative="true"
-                  >
-                    <span className={styles.mark} aria-hidden="true">
-                      ✗
-                    </span>
-                    <span className={styles.reasonText}>{reason.summary}</span>
-                  </li>
-                ))}
-              </ul>
+              <Reasons of={negative} mark="✗" />
             </section>
           )}
 
-          <section className={styles.section}>
-            <h3 className={styles.sectionTitle}>Facts</h3>
-            <div className={styles.facts}>
-              <span className={styles.factKey}>Size</span>
-              <span className={styles.factValue}>{findingBytes(detail)}</span>
-
-              <span className={styles.factKey}>Changed</span>
-              <span className={styles.factValue}>{whenish(detail.modified_unix)}</span>
-
-              {detail.created_unix !== null && (
-                <>
-                  <span className={styles.factKey}>Created</span>
-                  <span className={styles.factValue}>{whenish(detail.created_unix)}</span>
-                </>
+          {parts.length > 0 && (
+            <section className={styles.section}>
+              <h3 className={styles.sectionTitle}>
+                What goes: {parts.length.toLocaleString('en-US')}{' '}
+                {parts.length === 1 ? 'piece' : 'pieces'}
+              </h3>
+              <ul className={`${styles.pieces} selectable`}>
+                {parts.slice(0, PIECES).map((part) => (
+                  <li key={part.rel}>
+                    <span className={styles.pieceName}>{part.rel}</span>
+                    <span>{bytes(part.size)}</span>
+                  </li>
+                ))}
+              </ul>
+              {parts.length > PIECES && (
+                <p className={styles.pieceNote}>
+                  And {(parts.length - PIECES).toLocaleString('en-US')} more like these.
+                </p>
               )}
-
-              <span className={styles.factKey}>Verdict</span>
-              <span className={styles.factValue}>
-                {ACTION_WORD[detail.recommended_action]} —{' '}
-                {ACTION_MEANING[detail.recommended_action]}
-              </span>
-
-              <span className={styles.factKey}>Where</span>
-              <span className={`${styles.factValue} ${styles.path} selectable`} title={detail.path}>
-                {shortPath(detail.path)}
-              </span>
-
-              <span className={styles.factKey}>Found by</span>
-              <span className={styles.factValue}>{detail.detector}</span>
-            </div>
-          </section>
+              <p className={styles.pieceNote}>The folder they are in stays where it is.</p>
+            </section>
+          )}
 
           {detail.group.length > 1 && <Members candidate={detail} />}
+
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>Facts</h3>
+            <dl className={styles.facts}>
+              <Fact name="Changed">{whenish(detail.modified_unix)}</Fact>
+              {origin && <Fact name="Part of">{origin.name}</Fact>}
+              <Fact name="Where">
+                <span className={`${styles.path} selectable`} title={detail.path}>
+                  {shortPath(detail.path)}
+                </span>
+              </Fact>
+            </dl>
+            <details className={styles.technical}>
+              <summary>Technical details</summary>
+              <dl className={styles.facts}>
+                <Fact name="Full path">
+                  <span className={`${styles.path} selectable`}>{detail.path}</span>
+                </Fact>
+                <Fact name="Confidence">{CONFIDENCE_WORD[detail.confidence]}</Fact>
+                <Fact name="Risk">
+                  {RISK_WORD[detail.risk]}. {RISK_MEANING[detail.risk]}
+                </Fact>
+                {disk && (
+                  <>
+                    <Fact name="In the files">{bytes(disk.logical)}</Fact>
+                    <Fact name="On the disk">{bytes(disk.allocated)}</Fact>
+                    <Fact name="Comes back">
+                      {bytes(disk.reclaimable)}
+                      {disk.reclaimable < disk.allocated && ', the rest is shared with files elsewhere'}
+                      {disk.partial && ', at least: some of it could not be read'}
+                    </Fact>
+                  </>
+                )}
+                {detail.created_unix !== null && (
+                  <Fact name="Created">{whenish(detail.created_unix)}</Fact>
+                )}
+                <Fact name="Found by">{detail.detector}</Fact>
+                <Fact name="Evidence">
+                  {detail.evidence
+                    .map((e) => `${e.kind.kind.toLowerCase()} ${e.negative ? '−' : '+'}${Math.abs(e.weight)}`)
+                    .join(', ')}
+                </Fact>
+              </dl>
+            </details>
+          </section>
         </div>
 
         <footer className={styles.actions}>
           <button className={styles.action} onClick={() => void reveal(detail)}>
-            Reveal
+            Show in {platform() === 'windows' ? 'Explorer' : 'Finder'}
           </button>
 
           <div className={styles.ignoreWrap}>
             <button
               className={styles.action}
-              onClick={() => setMenuOpenFor(menuOpen ? null : detail.id)}
+              onClick={() => setMenuOpen(!menuOpen)}
               aria-expanded={menuOpen}
               aria-haspopup="menu"
             >
@@ -253,43 +230,32 @@ export function Detail() {
             </button>
             {menuOpen && (
               <div className={styles.menu} role="menu">
-                <button
-                  className={styles.menuItem}
-                  role="menuitem"
-                  onClick={() => void keep(detail)}
-                >
-                  Keep it, ask again next time
-                </button>
-                <button
-                  className={styles.menuItem}
-                  role="menuitem"
-                  onClick={() => void ignore(detail, 'path')}
-                >
+                <MenuItem onPick={() => void keep([detail])}>
+                  Keep it, unless something about it changes
+                </MenuItem>
+                <MenuItem onPick={() => void ignore(detail, 'path')}>
                   Never mention this again
-                </button>
-                {detail.associated_app && (
-                  <button
-                    className={styles.menuItem}
-                    role="menuitem"
-                    onClick={() => void ignore(detail, 'app')}
-                  >
-                    Never mention {detail.associated_app}
-                  </button>
+                </MenuItem>
+                {origin?.path && (
+                  <MenuItem onPick={() => void ignore(detail, 'origin')}>
+                    Never mention anything in {origin.name}
+                  </MenuItem>
                 )}
-                <button
-                  className={styles.menuItem}
-                  role="menuitem"
-                  onClick={() => void ignore(detail, 'category')}
-                >
-                  Skip this whole pile from now on
-                </button>
+                {!origin?.path && detail.associated_app && (
+                  <MenuItem onPick={() => void ignore(detail, 'app')}>
+                    Never mention {detail.associated_app}
+                  </MenuItem>
+                )}
+                <MenuItem onPick={() => void ignore(detail, 'category')}>
+                  Never look for this kind of thing
+                </MenuItem>
               </div>
             )}
           </div>
 
           <button
             className={`${styles.action} ${application ? '' : styles.primary}`}
-            disabled={!actionable}
+            disabled={!actionable || moving}
             onClick={() => void quarantine(detail)}
             title={
               !actionable
@@ -299,11 +265,53 @@ export function Detail() {
                   : 'Review what would move. Nothing moves until you confirm.'
             }
           >
-            {application ? 'Move this application folder…' : 'Put in the drawer…'}
+            {application ? 'Move this application folder…' : 'Put in the Drawer…'}
           </button>
         </footer>
       </aside>
     </>
+  )
+}
+
+const SHAPE: Record<Candidate['target_kind'], string> = {
+  file: 'File',
+  directory: 'Folder',
+  set: 'Pieces of a folder',
+}
+
+function MenuItem({ onPick, children }: { onPick: () => void; children: React.ReactNode }) {
+  return (
+    <button className={styles.menuItem} role="menuitem" onClick={onPick}>
+      {children}
+    </button>
+  )
+}
+
+function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className={styles.factKey}>{name}</dt>
+      <dd className={styles.factValue}>{children}</dd>
+    </>
+  )
+}
+
+function Reasons({ of, mark }: { of: Candidate['evidence']; mark: '✓' | '✗' }) {
+  return (
+    <ul className={styles.evidence}>
+      {of.map((reason, index) => (
+        <li
+          key={`${reason.summary}-${index}`}
+          className={styles.reason}
+          data-negative={reason.negative}
+        >
+          <span className={styles.mark} aria-hidden="true">
+            {mark}
+          </span>
+          <span className={styles.reasonText}>{reason.summary}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -318,21 +326,16 @@ function Members({ candidate }: { candidate: Candidate }) {
   const { quarantine, quarantineGroup } = useStore()
   // Copies are a person's own files: theirs to choose among, with any caution
   // shown in the review. Only application files are held back from this.
-  const eligibility = candidate.assessment?.eligibility ?? 'by_choice'
   const actionable =
-    candidate.risk !== 'protected' && eligibility !== 'blocked' && eligibility !== 'explicit_only'
+    levelOf(candidate) !== 'protected' && candidate.assessment.eligibility !== 'explicit_only'
 
   return (
     <section className={styles.section}>
-      <h3 className={styles.sectionTitle}>
-        All {candidate.group.length} of them
-      </h3>
+      <h3 className={styles.sectionTitle}>{capital(allOf(candidate.group.length))} of them</h3>
 
       {/*
         The bulk choices. Scuttle decides *which* copy survives from the dates
-        it recorded; the button only names the intent. Nothing is pre-selected,
-        because which duplicate matters is a question only the person who made
-        them can answer.
+        it recorded; the button only names the intent.
       */}
       {actionable && (
         <div className={styles.groupActions}>
@@ -349,7 +352,7 @@ function Members({ candidate }: { candidate: Candidate }) {
             Keep the oldest
           </button>
           <span className={styles.groupHint}>
-            The rest go to the drawer, where you can still get them back.
+            The rest go to the Drawer, where you can still get them back.
           </span>
         </div>
       )}
@@ -368,6 +371,7 @@ function Members({ candidate }: { candidate: Candidate }) {
               <button
                 className={styles.memberAction}
                 onClick={() => void quarantine(candidate, index)}
+                aria-label={`Put ${shortPath(member.path)} in the Drawer`}
               >
                 Drawer
               </button>

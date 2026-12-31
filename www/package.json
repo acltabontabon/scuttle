@@ -12,6 +12,6 @@
     "preview": "npm run build && node scripts/stage-subpath.mjs && vite preview --outDir .preview"
   },
   "devDependencies": {
-    "vite": "^7.2.0"
+    "vite": "^8.4.6"
   }
 }

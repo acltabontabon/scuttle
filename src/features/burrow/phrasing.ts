@@ -66,7 +66,7 @@ function playfulLines(status: BurrowStatus): string[] {
     lines.push('Nothing moved. I’m a crab, not a landlord.')
   }
   if (status.drawer_items === 0 && status.found > 0) {
-    lines.push('The drawer is empty. Suspiciously responsible.')
+    lines.push('The Drawer is empty. Suspiciously responsible.')
   }
   if (status.drawer_items > 0) lines.push('Filed under: future you’s problem.')
   return lines

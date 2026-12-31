@@ -52,7 +52,7 @@ export function DependencyCaches({ settings, patch, commonProjects }: {
   const addCache = async () => {
     setError(null)
     try {
-      const path = await api.chooseDeveloperRoot()
+      const path = await api.chooseFolder()
       if (path) await patch((latest) => ({ dependency_caches: { ...latest.dependency_caches,
         locations: [...latest.dependency_caches.locations.filter((l) => l.path !== path || l.kind !== kind), { kind, path }],
       } }))
@@ -61,7 +61,7 @@ export function DependencyCaches({ settings, patch, commonProjects }: {
   const addProject = async () => {
     setError(null)
     try {
-      const path = await api.chooseDeveloperRoot()
+      const path = await api.chooseFolder()
       if (path) await patch((latest) => ({ developer_roots: [...new Set([
         ...(latest.developer_roots.length ? latest.developer_roots : commonProjects), path,
       ])] }))
@@ -95,15 +95,15 @@ export function DependencyCaches({ settings, patch, commonProjects }: {
           {[90, 180, 365].map((days) => <option key={days} value={days}>{days} days</option>)}
         </select>
       </div>
-      <p className={styles.rowHint}>Project folders: {(settings.developer_roots.length ? settings.developer_roots : commonProjects).map((path) => shortPath(path)).join(', ') || 'No project folders configured.'} These are shared with developer build artefacts.</p>
-      <div className={styles.developerActions}>
+      <p className={styles.rowHint}>Project folders: {(settings.developer_roots.length ? settings.developer_roots : commonProjects).map((path) => shortPath(path)).join(', ') || 'No project folders configured.'} The same folders as under Your projects.</p>
+      <div className={styles.folderActions}>
         <button className={styles.link} disabled={running} onClick={() => void addProject()}>Add dependency project folder</button>
         {settings.developer_roots.length > 0 && <button className={styles.link} disabled={running}
           onClick={() => void patch({ developer_roots: [] })}>Use common project folders</button>}
       </div>
       <p className={styles.rowHint}>Default cache locations are included. Add custom locations if your tools use another directory.</p>
       <ul className={styles.places}>
-        {preferences.locations.map((location) => <li key={`${location.kind}:${location.path}`} className={styles.developerPlace}>
+        {preferences.locations.map((location) => <li key={`${location.kind}:${location.path}`} className={styles.folder}>
           <span className={styles.aboutPath} title={location.path}>{location.kind} · {shortPath(location.path)}</span>
           <button className={styles.link} disabled={running} aria-label={`Remove cache ${location.path}`}
             onClick={() => void patch((latest) => ({ dependency_caches: { ...latest.dependency_caches,
@@ -111,7 +111,7 @@ export function DependencyCaches({ settings, patch, commonProjects }: {
             } }))}>Remove</button>
         </li>)}
       </ul>
-      <div className={styles.developerActions}>
+      <div className={styles.folderActions}>
         <label>Cache type{' '}<select className={styles.cacheSelect} value={kind} disabled={running} onChange={(event) => setKind(event.target.value as DependencyCacheKind)}>
           {kinds.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
         </select></label>

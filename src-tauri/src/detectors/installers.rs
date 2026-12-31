@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use super::naming::{display_name, product_key};
 use crate::evidence::EvidenceKind;
-use crate::model::{human_bytes, Category, Risk};
+use crate::model::{human_bytes, Category, GroupMember, Risk};
 use crate::platform::apps::Attribution;
 use crate::scanning::{CandidateSink, Detector, FileEntry, Finding, ScanContext};
 
@@ -77,10 +77,7 @@ pub fn is_installer(entry: &FileEntry, ctx: &ScanContext) -> bool {
     // A package format (`.dmg`, `.msi`, `.pkg`) is an installer by
     // construction. A bare program is not: `.exe` is also how portable
     // tools and games arrive, so it needs a name that says "installer".
-    if ext == "exe" && !named_like_installer(&stem) {
-        return false;
-    }
-    true
+    ext != "exe" || named_like_installer(&stem)
 }
 
 impl Default for InstallerDetector {
@@ -157,6 +154,12 @@ impl Detector for InstallerDetector {
                     finding = finding.with(EvidenceKind::NewerInstallerPresent {
                         newer: newest_name.clone(),
                     });
+                    finding.details.newer = Some(Box::new(GroupMember {
+                        path: entries[0].path.clone(),
+                        size: entries[0].size,
+                        modified_unix: entries[0].modified_unix,
+                        suggested_keep: true,
+                    }));
                 }
 
                 let stem = entry
@@ -219,7 +222,7 @@ fn remark(
     match entry.idle_days(now_unix) {
         Some(days) if days >= 180 => format!(
             "{} of installer, untouched for {days} days.",
-            human_bytes(entry.size)
+            human_bytes(entry.on_disk)
         ),
         _ => "Looks like an installer. Scuttle cannot tell what for.".to_string(),
     }

@@ -51,7 +51,7 @@ pub struct Harness {
     pub apps: Vec<InstalledApp>,
     pub caches: Vec<CacheRule>,
     pub libraries: Vec<GameLibrary>,
-    pub processes: Vec<String>,
+    pub processes: Vec<crate::platform::Process>,
     pub options: ScanOptions,
     pub ignores: IgnoreSet,
 }
@@ -59,9 +59,15 @@ pub struct Harness {
 impl Harness {
     pub fn new() -> Harness {
         let tmp = tempfile::tempdir().unwrap();
+        // Git and Cargo record resolved paths, so start from one. (Resolving on
+        // Windows gives the `\\\\?\\` form, which nothing records.)
+        #[cfg(unix)]
+        let base = crate::safety::paths::resolved(tmp.path()).unwrap();
+        #[cfg(windows)]
+        let base = tmp.path().to_path_buf();
         // A `home` component keeps the fixture clear of any rule that keys off
         // the real user's home directory.
-        let home = tmp.path().join("home/rummager");
+        let home = base.join("home/rummager");
         std::fs::create_dir_all(&home).unwrap();
         Harness {
             tmp,
@@ -133,6 +139,8 @@ impl Harness {
             Arc::new(AtomicBool::new(false)),
         );
         let mut protected = ProtectedPaths::for_home(&self.home);
+        // Fixtures live in the temporary folder.
+        protected.approve(&self.home);
         protected.also_protect("Scuttle's own files", self.home.join(".scuttle"));
         ctx.protected = Arc::new(protected);
         ctx
@@ -164,6 +172,12 @@ impl Default for Harness {
     }
 }
 
+/// Long enough for the next change to carry a later date: some systems move
+/// their clock for files only every 16 milliseconds.
+pub fn a_moment() {
+    std::thread::sleep(std::time::Duration::from_millis(40));
+}
+
 /// Backdate a file so age-based evidence has something to work with.
 pub fn set_age(path: &Path, days: i64) {
     let when = std::time::SystemTime::now()
@@ -173,6 +187,26 @@ pub fn set_age(path: &Path, days: i64) {
         .set_modified(when);
     let file = std::fs::File::options().write(true).open(path).unwrap();
     file.set_times(times).unwrap();
+}
+
+/// Give a file or a folder this modification time, in seconds since 1970.
+pub fn set_mtime(path: &Path, unix: i64) {
+    let mut open = std::fs::File::options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES, and the flag that lets a folder be opened.
+        open.access_mode(0x100).custom_flags(0x0200_0000);
+    }
+    #[cfg(not(windows))]
+    open.read(true);
+    let distance = std::time::Duration::from_secs(unix.unsigned_abs());
+    let when = if unix < 0 {
+        std::time::UNIX_EPOCH - distance
+    } else {
+        std::time::UNIX_EPOCH + distance
+    };
+    open.open(path).unwrap().set_modified(when).unwrap();
 }
 
 /// Assert there is exactly one candidate in an owned result and hand it over.

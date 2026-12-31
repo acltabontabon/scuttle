@@ -413,6 +413,9 @@ fn classify_code(code: i32) -> Option<FailureKind> {
         c if c == libc::EROFS => FailureKind::ReadOnly,
         c if c == libc::EEXIST || c == libc::ENOTEMPTY => FailureKind::Collision,
         c if c == libc::ENAMETOOLONG => FailureKind::PathTooLong,
+        // Every folder is opened without following links, so this is what one
+        // that turned into a link looks like.
+        c if c == libc::ELOOP || c == libc::ENOTDIR => FailureKind::Unsafe,
         _ => return None,
     })
 }
@@ -506,7 +509,7 @@ pub fn move_entry(from: &Path, to: &Path, ctl: &Ctl<'_>) -> Result<Moved, FsFail
         fsx::identity_of(from).map_err(|e| FsFailure::from_io(&e, Phase::Check, &item))?;
     match identity.kind {
         EntryKind::File => move_source(&PathSource(from), to, &identity, ctl),
-        EntryKind::Dir => move_dir(from, to, identity, ctl),
+        EntryKind::Dir => move_dir_source(&PathSource(from), to, &identity, ctl),
         EntryKind::Link | EntryKind::Other => {
             Err(FsFailure::new(FailureKind::Unsafe, Phase::Check, item))
         }
@@ -523,11 +526,17 @@ pub fn move_file_verified(
     move_source(&PathSource(from), to, expected, ctl)
 }
 
-fn move_dir(from: &Path, to: &Path, identity: Identity, ctl: &Ctl<'_>) -> Result<Moved, FsFailure> {
-    let item = name_of(from);
+/// Move one whole folder, found by path or beneath a pinned directory.
+pub fn move_dir_source(
+    source: &dyn Source,
+    to: &Path,
+    identity: &Identity,
+    ctl: &Ctl<'_>,
+) -> Result<Moved, FsFailure> {
+    let item = source.name();
     let attempt = ctl
         .fault(Step::Rename)
-        .and_then(|()| fsx::rename_verified(from, to, &identity));
+        .and_then(|()| source.rename_verified(to, identity));
     match attempt {
         Ok(()) => Ok(Moved {
             method: Method::Renamed,

@@ -1,0 +1,15 @@
+/* What is ticked and the button that acts on it, always within reach. */
+.bar { position: sticky; bottom: 0; z-index: 4; flex: none; display: flex; align-items: center; gap: 22px; padding: 12px max(var(--room), calc((100% - 1180px) / 2 + var(--room))); background: var(--paper-raised); border-top: 1px solid var(--rule); box-shadow: 0 -8px 24px color-mix(in srgb, var(--ground) 30%, transparent); animation: rise var(--normal) var(--ease); }
+.figure { font-family: var(--serif); font-size: 32px; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.unit { font-size: .5em; margin-left: .16em; color: var(--ink-soft); }
+.line { display: grid; gap: 1px; margin-right: auto; font-size: var(--type-body); }
+.hint { font-size: var(--type-small); color: var(--ink-soft); }
+.clear { font-size: var(--type-small); color: var(--ink-soft); padding: 6px 0; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--rule); }
+.clear:hover { color: var(--ink); text-decoration-color: var(--honey); }
+.act { font-size: var(--type-body); font-weight: 600; padding: 11px 18px; border-radius: 8px; background: var(--ink); color: var(--paper); white-space: nowrap; transition: box-shadow var(--quick), transform var(--quick); }
+.act:hover { box-shadow: var(--lift-hover); transform: translateY(-1px); }
+.progress { flex: 1; min-width: 0; }
+.progress .line { display: block; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+:global([data-motion='still']) .bar { animation: none; }
+@media (max-width: 760px) { .bar { flex-wrap: wrap; gap: 10px 16px; padding-inline: 20px; } .hint { display: none; } }

@@ -10,9 +10,10 @@ mod fixtures;
 use std::sync::Arc;
 
 use fixtures::*;
-use scuttle_core::commands::AppState;
-use scuttle_core::model::{Category, RecommendedAction};
+use scuttle_core::commands::{AppState, KeepChoice, MoveRequest};
+use scuttle_core::model::{Category, CleanupCandidate, RecommendedAction};
 use scuttle_core::platform::PlatformService;
+use scuttle_core::results::{level_of, Level};
 use scuttle_core::safety::assess::{CautionKind, Eligibility};
 use scuttle_core::scanning::{ScanObserver, ScanOptions, SilentObserver};
 
@@ -35,6 +36,14 @@ impl ScanObserver for Recorder {
         self.candidates.lock().unwrap().push(c.display_name.clone());
     }
     fn finished(&self, _s: &scuttle_core::scanning::ScanSummary) {}
+}
+
+fn keep(id: &str, keep: KeepChoice) -> MoveRequest {
+    MoveRequest::Group {
+        id: id.to_string(),
+        keep,
+        acknowledged: CautionKind::ALL.to_vec(),
+    }
 }
 
 fn state_for(world: &World) -> (AppState, ScanOptions) {
@@ -209,7 +218,9 @@ fn a_found_thing_can_be_quarantined_and_restored_through_the_app_state() {
         .expect("something worth quarantining");
     let original = candidate.path.clone();
 
-    let record = state.hold(&candidate).expect("hold");
+    let mut swept = moved(&state, sweep(Some(candidate.category)));
+    let at = swept.held.iter().position(|r| r.original_path == original);
+    let record = swept.held.swap_remove(at.expect("held"));
     assert!(!original.exists());
 
     // It leaves the findings, and it appears in the drawer.
@@ -217,7 +228,12 @@ fn a_found_thing_can_be_quarantined_and_restored_through_the_app_state() {
         state.store().candidate(&candidate.id).unwrap_err().code(),
         "not_found"
     );
-    assert_eq!(state.store().held_quarantine().expect("drawer").len(), 1);
+    assert!(state
+        .store()
+        .held_quarantine()
+        .expect("drawer")
+        .iter()
+        .any(|held| held.id == record.id));
 
     let outcome = state
         .quarantine()
@@ -275,13 +291,7 @@ fn keeping_the_newest_holds_every_other_copy() {
         .path
         .clone();
 
-    let outcome = state
-        .quarantine_group(
-            &group.id,
-            scuttle_core::commands::KeepChoice::Newest,
-            &CautionKind::ALL,
-        )
-        .expect("group action");
+    let outcome = moved(&state, keep(&group.id, KeepChoice::Newest));
 
     assert_eq!(outcome.held.len(), 2, "refused: {:?}", outcome.refused);
     assert!(outcome.refused.is_empty());
@@ -290,6 +300,142 @@ fn keeping_the_newest_holds_every_other_copy() {
         assert!(!record.original_path.exists());
         assert_ne!(record.original_path, newest);
     }
+}
+
+/// The three identical reports of [`duplicate_files`], as one finding.
+fn the_copies(state: &AppState, options: ScanOptions) -> CleanupCandidate {
+    let scan_id = state.start_scan(&options).expect("start");
+    state
+        .run_scan_with(&scan_id, options, &SilentObserver)
+        .expect("scan");
+    let found = state.store().candidates_for_scan(&scan_id).unwrap();
+    let group = found.into_iter().find(|c| c.group.len() > 1);
+    group.expect("a duplicate group")
+}
+
+#[test]
+fn choosing_a_set_of_copies_frees_what_it_says_and_leaves_one() {
+    let picked = |id: &String| chosen(std::slice::from_ref(id));
+    let alone = |id: &String| MoveRequest::Single {
+        id: id.clone(),
+        acknowledged: CautionKind::ALL.to_vec(),
+    };
+    for request in [&picked as &dyn Fn(&String) -> MoveRequest, &alone] {
+        let world = duplicate_files();
+        let (state, options) = state_for(&world);
+        let copies = the_copies(&state, options);
+        let plan = state.preview_move(request(&copies.id)).unwrap();
+        assert_eq!(plan.items.len(), 2);
+        let done = moved(&state, request(&copies.id));
+        assert!(done.refused.is_empty(), "{:?}", done.refused);
+        assert_eq!(done.held.iter().map(|r| r.size).sum::<u64>(), copies.size);
+        assert!(world.path("Work/report-final.pdf").exists());
+    }
+}
+
+#[test]
+fn a_set_of_copies_is_listed_again_when_the_last_of_them_is_back() {
+    let world = duplicate_files();
+    let (state, options) = state_for(&world);
+    let copies = the_copies(&state, options);
+    let listed = || state.store().candidate(&copies.id).ok();
+    let totals = || state.findings().unwrap().results.totals;
+    // The same thing three times is more than Scuttle finding it large.
+    assert_eq!(totals().review.bytes, copies.size);
+    assert_eq!(totals().noticed.count, 0);
+
+    let done = moved(&state, chosen(std::slice::from_ref(&copies.id)));
+    let [first, second] = &done.held[..] else {
+        panic!("two of the three: {:#?}", done.held)
+    };
+    assert!(listed().is_none());
+    state.restore(std::slice::from_ref(&first.id)).unwrap();
+    assert!(listed().is_none(), "one of them is still in the Drawer");
+    state.restore(std::slice::from_ref(&second.id)).unwrap();
+    let back = listed().expect("all three are there");
+    assert_eq!((back.size, back.group.len()), (copies.size, 3));
+
+    // Once two of them differ, it says something that is not so.
+    std::fs::write(world.path("Work/report-final.pdf"), b"a new chapter").unwrap();
+    assert!(state
+        .refresh_findings(std::slice::from_ref(&copies.id))
+        .unwrap()
+        .is_empty());
+    assert!(listed().is_none());
+}
+
+#[test]
+fn something_that_cannot_go_back_under_its_name_is_not_what_was_found() {
+    let world = duplicate_files();
+    let (state, options) = state_for(&world);
+    let copies = the_copies(&state, options);
+    let done = moved(&state, chosen(std::slice::from_ref(&copies.id)));
+    let place = &done.held[0].original_path;
+    std::fs::write(place, b"written since").unwrap();
+
+    let mut ids: Vec<String> = done.held.iter().map(|r| r.id.clone()).collect();
+    ids.push("nothing".into());
+    let all = state.restore(&ids).unwrap();
+    let went = |n: usize| all[n].outcome.as_ref().map(|o| (o.renamed, o.remaining));
+    assert_eq!((went(0), went(1)), (Some((true, 0)), Some((false, 0))));
+    // One that cannot go back does not keep the others from it.
+    assert_eq!(all[2].refusal.as_ref().unwrap().code, "not_found");
+    assert_eq!(std::fs::read(place).unwrap(), b"written since");
+    assert!(state.store().candidate(&copies.id).is_err());
+}
+
+#[test]
+fn no_copy_goes_when_the_one_that_was_to_stay_is_gone_or_different() {
+    let world = duplicate_files();
+    let (state, options) = state_for(&world);
+    let copies = the_copies(&state, options);
+    let stays = world.path("Work/report-final.pdf");
+    let requests = || {
+        [
+            chosen(std::slice::from_ref(&copies.id)),
+            keep(&copies.id, KeepChoice::Newest),
+        ]
+    };
+    let nothing_goes = |what: &str| {
+        for request in requests() {
+            let done = moved(&state, request);
+            assert!(done.held.is_empty(), "{what}: {:#?}", done.held);
+            assert_eq!(done.refused[0].code, "stale", "{what}");
+        }
+        assert!(world.path("Downloads/report.pdf").exists());
+        assert!(world.path("Downloads/archive/report.pdf").exists());
+    };
+    let original = std::fs::read(&stays).unwrap();
+    std::fs::write(&stays, vec![0; original.len()]).unwrap();
+    nothing_goes("the same size, but written since");
+    std::fs::remove_file(&stays).unwrap();
+    nothing_goes("gone");
+}
+
+#[test]
+fn the_last_copy_is_not_a_copy_any_more() {
+    let pick = |copies: &CleanupCandidate, path: std::path::PathBuf| MoveRequest::Member {
+        id: copies.id.clone(),
+        member_index: copies.group.iter().position(|c| c.path == path).unwrap(),
+        acknowledged: CautionKind::ALL.to_vec(),
+    };
+    let world = duplicate_files();
+    let (state, options) = state_for(&world);
+    let copies = the_copies(&state, options);
+    std::fs::remove_file(world.path("Work/report-final.pdf")).unwrap();
+    std::fs::write(world.path("Downloads/archive/report.pdf"), b"a new chapter").unwrap();
+    let done = moved(&state, pick(&copies, world.path("Downloads/report.pdf")));
+    assert!(done.held.is_empty(), "{:#?}", done.held);
+    assert_eq!(done.refused[0].code, "stale");
+
+    // With another one left, it is somebody's choice which of them goes.
+    let world = duplicate_files();
+    let (state, options) = state_for(&world);
+    let copies = the_copies(&state, options);
+    std::fs::remove_file(world.path("Downloads/archive/report.pdf")).unwrap();
+    let done = moved(&state, pick(&copies, world.path("Work/report-final.pdf")));
+    assert_eq!(done.held.len(), 1, "{:#?}", done.refused);
+    assert!(world.path("Downloads/report.pdf").exists());
 }
 
 #[test]
@@ -316,13 +462,7 @@ fn keeping_the_oldest_keeps_the_other_end_of_the_group() {
         .path
         .clone();
 
-    let outcome = state
-        .quarantine_group(
-            &group.id,
-            scuttle_core::commands::KeepChoice::Oldest,
-            &CautionKind::ALL,
-        )
-        .expect("group action");
+    let outcome = moved(&state, keep(&group.id, KeepChoice::Oldest));
     assert_eq!(outcome.held.len(), 2);
     assert!(oldest.exists());
 }
@@ -364,13 +504,7 @@ fn a_group_action_keeps_going_when_one_member_has_changed() {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     std::fs::write(&victim, b"changed underneath us").expect("write");
 
-    let outcome = state
-        .quarantine_group(
-            &group.id,
-            scuttle_core::commands::KeepChoice::Newest,
-            &CautionKind::ALL,
-        )
-        .expect("group action");
+    let outcome = moved(&state, keep(&group.id, KeepChoice::Newest));
 
     assert_eq!(outcome.held.len(), 1);
     assert_eq!(outcome.refused.len(), 1);
@@ -380,7 +514,7 @@ fn a_group_action_keeps_going_when_one_member_has_changed() {
 
 #[test]
 fn a_group_action_is_refused_on_a_finding_scuttle_would_not_act_on() {
-    let world = abandoned_game();
+    let world = removed_applications();
     let (state, options) = state_for(&world);
     let scan_id = state.start_scan(&options).expect("start");
     state
@@ -395,14 +529,9 @@ fn a_group_action_is_refused_on_a_finding_scuttle_would_not_act_on() {
         .find(|c| c.recommended_action == RecommendedAction::InspectOnly)
         .expect("something inspect-only");
 
-    let error = state
-        .quarantine_group(
-            &inspect_only.id,
-            scuttle_core::commands::KeepChoice::Newest,
-            &CautionKind::ALL,
-        )
-        .expect_err("should refuse");
-    assert_eq!(error.code(), "refused");
+    let outcome = moved(&state, keep(&inspect_only.id, KeepChoice::Newest));
+    assert!(outcome.held.is_empty());
+    assert_eq!(outcome.refused[0].code, "refused");
 }
 
 #[test]
@@ -411,7 +540,7 @@ fn a_bulk_action_moves_only_what_scuttle_suggests() {
     // may only move what Scuttle suggests — rebuildable, re-downloadable
     // things with nothing to acknowledge. An application's data never
     // qualifies, however confident Scuttle is that the application is gone.
-    let world = abandoned_game();
+    let world = removed_applications();
     let (state, options) = state_for(&world);
     let scan_id = state.start_scan(&options).expect("start");
     state
@@ -430,9 +559,7 @@ fn a_bulk_action_moves_only_what_scuttle_suggests() {
         .iter()
         .all(|c| c.assessment.eligibility != Eligibility::Suggested));
 
-    let outcome = state
-        .quarantine_confident(Category::Ghosts)
-        .expect("bulk action");
+    let outcome = moved(&state, sweep(Some(Category::Ghosts)));
     assert!(outcome.held.is_empty(), "held: {:?}", outcome.held);
     for candidate in &ghosts {
         assert!(
@@ -449,15 +576,20 @@ fn a_bulk_action_moves_only_what_scuttle_suggests() {
         .filter(|c| c.risk != scuttle_core::model::Risk::Protected)
         .map(|c| c.id.clone())
         .collect();
-    let refused = state.quarantine_many(&ids, &[]).expect("selection");
+    let refused = moved(
+        &state,
+        MoveRequest::Selection {
+            ids: ids.clone(),
+            retry: false,
+            acknowledged: Vec::new(),
+        },
+    );
     assert!(refused.held.is_empty());
     assert!(refused
         .refused
         .iter()
         .all(|r| r.code == "needs_acknowledgement"));
-    let chosen = state
-        .quarantine_many(&ids, &CautionKind::ALL)
-        .expect("selection");
+    let chosen = moved(&state, chosen(&ids));
     assert_eq!(
         chosen.held.len(),
         ids.len(),
@@ -483,7 +615,7 @@ fn installers_scuttle_is_sure_of_are_swept_and_nothing_else() {
         .filter(|c| c.assessment.eligibility == Eligibility::Suggested)
         .collect();
     assert!(!suggested.is_empty(), "old installers for installed apps");
-    let outcome = state.quarantine_all_confident().expect("sweep");
+    let outcome = moved(&state, sweep(None));
     assert_eq!(outcome.held.len(), suggested.len(), "{:?}", outcome.refused);
     for c in before
         .iter()
@@ -540,7 +672,6 @@ fn a_discord_like_install_survives_a_rummage_and_a_sweep() {
             safety: scuttle_core::platform::caches::CacheSafety::RegeneratesWhenClosed,
             owner_process: Some("discord"),
             developer_only: false,
-            settle_secs: 0,
         });
 
     let (state, options) = state_for(&world);
@@ -586,7 +717,7 @@ fn a_discord_like_install_survives_a_rummage_and_a_sweep() {
         );
     }
 
-    state.quarantine_all_confident().expect("sweep");
+    moved(&state, sweep(None));
     for rel in [
         "Update.exe",
         "app-1.0.9001/Discord.exe",
@@ -599,9 +730,7 @@ fn a_discord_like_install_survives_a_rummage_and_a_sweep() {
 
     // A hand-built batch of everything cannot reach it either.
     let every: Vec<String> = findings.iter().map(|c| c.id.clone()).collect();
-    state
-        .quarantine_many(&every, &CautionKind::ALL)
-        .expect("batch");
+    moved(&state, chosen(&every));
     assert!(install.join("Update.exe").exists());
     assert!(install.join("app-1.0.9001/Discord.exe").exists());
 }
@@ -615,9 +744,7 @@ fn a_bulk_action_stays_inside_the_pile_it_was_given() {
         .run_scan_with(&scan_id, options, &SilentObserver)
         .expect("scan");
 
-    let outcome = state
-        .quarantine_confident(Category::Caches)
-        .expect("bulk action");
+    let outcome = moved(&state, sweep(Some(Category::Caches)));
     assert!(outcome.held.is_empty(), "no caches in this fixture");
 
     // ...and the installers are all still there.
@@ -652,9 +779,7 @@ fn a_bulk_action_keeps_going_when_one_finding_has_gone_stale() {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     std::fs::write(&victim, b"changed underneath us").expect("write");
 
-    let outcome = state
-        .quarantine_confident(Category::Installers)
-        .expect("bulk action");
+    let outcome = moved(&state, sweep(Some(Category::Installers)));
 
     assert_eq!(outcome.held.len(), confident.len() - 1);
     assert_eq!(outcome.refused.len(), 1);
@@ -666,15 +791,15 @@ fn a_bulk_action_keeps_going_when_one_finding_has_gone_stale() {
 fn a_hand_picked_selection_may_include_what_scuttle_would_not_sweep() {
     // The line between an opinion and a prohibition.
     //
-    // `quarantine_confident` decides on the user's behalf, so it may only ever
-    // touch findings rated Quarantine. `quarantine_many` acts on boxes a
+    // a sweep decides on the user's behalf, so it may only ever
+    // touch findings rated Quarantine. a selection acts on boxes a
     // person ticked one at a time with the size and risk of each in front of
     // them, so Review and InspectOnly are theirs to choose.
     //
     // Refusing them here instead made the largest piles most people have —
     // screenshots, heavy strays, where Scuttle vouches for nothing — into
     // things that could not be dealt with at all, which is not caution.
-    let world = abandoned_game();
+    let world = removed_applications();
     let (state, options) = state_for(&world);
     let scan_id = state.start_scan(&options).expect("start");
     state
@@ -698,9 +823,7 @@ fn a_hand_picked_selection_may_include_what_scuttle_would_not_sweep() {
     );
 
     let ids: Vec<String> = hesitant.iter().map(|c| c.id.clone()).collect();
-    let outcome = state
-        .quarantine_many(&ids, &CautionKind::ALL)
-        .expect("hand-picked selection");
+    let outcome = moved(&state, chosen(&ids));
 
     // What must not appear is a refusal on the grounds of the verdict itself.
     // Some of this fixture's findings nest inside each other, so once the
@@ -747,9 +870,7 @@ fn a_hand_picked_selection_still_cannot_touch_anything_protected() {
 
     // Ask for everything the scan turned up, protected or not.
     let ids: Vec<String> = found.iter().map(|c| c.id.clone()).collect();
-    let outcome = state
-        .quarantine_many(&ids, &CautionKind::ALL)
-        .expect("selection");
+    let outcome = moved(&state, chosen(&ids));
 
     for candidate in found
         .iter()
@@ -791,7 +912,6 @@ fn a_live_cache_is_cleaned_from_its_reviewed_files_and_its_folder_stays() {
         safety: CacheSafety::Regenerates,
         owner_process: None,
         developer_only: false,
-        settle_secs: 0,
     });
     let (state, options) = state_for(&world);
 
@@ -817,7 +937,8 @@ fn a_live_cache_is_cleaned_from_its_reviewed_files_and_its_folder_stays() {
     world.file("Library/Caches/owner/written-after-the-scan.bin", 0, 2048);
     std::fs::remove_file(cache.join("shard-0.bin")).unwrap();
 
-    let record = state.hold(&candidate).expect("the live cache is cleaned");
+    let swept = moved(&state, sweep(Some(Category::Caches)));
+    let record = &swept.held[0];
 
     assert_eq!(
         record.item_count, 20,
@@ -839,4 +960,55 @@ fn a_live_cache_is_cleaned_from_its_reviewed_files_and_its_folder_stays() {
     assert_eq!(outcome.restored, 20);
     assert!(cache.join("big.bin").exists());
     assert!(cache.join("written-after-the-scan.bin").exists());
+}
+
+#[test]
+fn a_dry_run_says_what_a_rummage_would_find_and_what_it_could_not_see() {
+    let world = developer_project();
+    let (state, _) = state_for(&world);
+    let gone = world.home.join("Archive");
+    let mut settings = state.store().settings().unwrap();
+    settings.scan_roots = vec![world.home.join("Photos"), gone.clone()];
+    settings.developer_roots = vec![world.home.join("code")];
+    state.store().save_settings(&settings).unwrap();
+
+    let dry = state.dry_run().unwrap();
+    assert!(state.latest_scan_id().is_none(), "it left a trace");
+    assert!(state.store().held_quarantine().unwrap().is_empty());
+
+    let options = scuttle_core::scanning::roots::resolve(state.platform().as_ref(), &settings);
+    let id = state.start_scan(&options).unwrap();
+    state.run_scan_with(&id, options, &SilentObserver).unwrap();
+    let mut listed: Vec<(Level, String)> = state
+        .store()
+        .candidates_for_scan(&id)
+        .unwrap()
+        .iter()
+        .map(|c| (level_of(c), c.display_name.clone()))
+        .collect();
+    let mut shown: Vec<(Level, String)> = [
+        (Level::Recommended, &dry.recommended),
+        (Level::Review, &dry.review),
+        (Level::Protected, &dry.protected),
+    ]
+    .into_iter()
+    .flat_map(|(level, rows)| rows.iter().map(move |r| (level, r.display_name.clone())))
+    .collect();
+    let order = |a: &(Level, String), b: &(Level, String)| a.1.cmp(&b.1);
+    listed.sort_by(order);
+    shown.sort_by(order);
+    assert_eq!(shown, listed);
+    assert!(
+        dry.recommended
+            .iter()
+            .any(|r| r.category == Category::DeveloperDebris),
+        "projects are looked at without asking for it: {shown:?}"
+    );
+    assert!(
+        dry.notes
+            .iter()
+            .any(|n| n.contains("Not a complete look") && n.contains(&gone.display().to_string())),
+        "{:?}",
+        dry.notes
+    );
 }

@@ -12,13 +12,14 @@
 //!    |
 //! finish    deferred expensive work (hashing, grouping) and emission
 //!    |
-//! guard     every candidate re-checked against the safety layer before it
-//!           is allowed to exist
+//! guard     every candidate re-checked against the safety layer, and against
+//!           what a person already decided, before it is allowed to exist
 //! ```
 //!
 //! Detectors never delete anything and never decide their own confidence.
 
 pub mod contents;
+pub mod measure;
 pub mod roots;
 pub mod snapshot;
 pub mod walk;
@@ -32,10 +33,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Hiccup;
 use crate::evidence::{self, ev, Evidence, EvidenceKind};
-use crate::model::{
-    Category, CleanupCandidate, GroupMember, RecommendedAction, Risk, StateFingerprint, TargetKind,
-};
-use crate::platform::{AppIndex, GameLibrary, PlatformService};
+use crate::kept::Kept;
+use crate::model::{Category, CleanupCandidate, GroupMember, Risk, StateFingerprint, TargetKind};
+use crate::platform::{AppIndex, PlatformService, Processes, Surroundings};
 use crate::safety::{paths, ProtectedPaths};
 
 pub use contents::{ContentProfile, DirectoryIndex};
@@ -46,13 +46,18 @@ pub use walk::{FileEntry, Step, WalkOptions};
 pub struct ScanOptions {
     /// Absolute directories to rummage through.
     pub roots: Vec<PathBuf>,
+    /// Folders meant to be looked at that cannot be, and why, in words for a
+    /// person.
+    #[serde(default)]
+    pub left_out: Vec<String>,
     /// Shallow loose-file inventory, only during user-started scans.
     #[serde(default)]
     pub organization_roots: Vec<PathBuf>,
     /// Build output and package caches are off by default: they belong to
     /// work in progress more often than not.
     pub include_developer_debris: bool,
-    /// Additional roots visited only by the developer detector.
+    /// Where projects are kept. Only looked at for projects; the general
+    /// detectors never go there.
     #[serde(default)]
     pub developer_roots: Vec<PathBuf>,
     #[serde(default = "roots::default_stale_days")]
@@ -66,12 +71,25 @@ pub struct ScanOptions {
     /// Duplicate detection reads file contents; below this size the saving is
     /// not worth the I/O.
     pub duplicate_min_size: u64,
+    /// Smaller pieces of a project are not worth a line of their own.
+    #[serde(default = "worth_mentioning")]
+    pub worth_mentioning: u64,
+    /// Also look where tools, launchers and the system keep things, wherever
+    /// that is: caches, temporary files, logs, the checkouts of coding agents.
+    /// Off when somebody asked about one folder in particular.
+    #[serde(default)]
+    pub everywhere: bool,
+}
+
+fn worth_mentioning() -> u64 {
+    crate::workshop::WORTH_MENTIONING
 }
 
 impl Default for ScanOptions {
     fn default() -> Self {
         ScanOptions {
             roots: Vec::new(),
+            left_out: Vec::new(),
             organization_roots: Vec::new(),
             include_developer_debris: false,
             developer_roots: Vec::new(),
@@ -80,6 +98,8 @@ impl Default for ScanOptions {
             heavy_threshold: 1024 * 1024 * 1024, // 1 GB
             max_depth: 12,
             duplicate_min_size: 1024 * 1024, // 1 MB
+            worth_mentioning: worth_mentioning(),
+            everywhere: false,
         }
     }
 }
@@ -91,6 +111,8 @@ pub enum IgnoreKind {
     Path,
     App,
     Category,
+    /// One finding somebody chose to keep; see [`crate::kept`].
+    Kept,
 }
 
 /// Decisions the user has already made, so Scuttle stops asking.
@@ -100,9 +122,33 @@ pub struct IgnoreSet {
     /// Lowercased application names.
     pub apps: Vec<String>,
     pub categories: Vec<Category>,
+    pub kept: Vec<Kept>,
 }
 
+/// What an ignored folder is called where it stops something.
+const LEFT_ALONE: &str = "you asked Scuttle to leave it alone";
+
 impl IgnoreSet {
+    /// Is there an ignored file or folder inside any of these?
+    pub fn reaches_into(&self, moving: &[PathBuf]) -> bool {
+        self.paths
+            .iter()
+            .any(|ignored| moving.iter().any(|path| paths::is_within(ignored, path)))
+    }
+
+    /// Ignored folders are as good as protected: nothing in them is looked at,
+    /// and nothing around them moves with them inside.
+    pub fn protect(&self, table: &mut ProtectedPaths) {
+        for path in &self.paths {
+            table.also_protect(LEFT_ALONE, path);
+        }
+    }
+
+    /// Has everything in this folder been set aside?
+    pub fn sets_aside(&self, folder: &std::path::Path) -> bool {
+        self.paths.iter().any(|p| paths::is_within(folder, p))
+    }
+
     pub fn covers(&self, path: &std::path::Path, app: Option<&str>, category: Category) -> bool {
         if self.categories.contains(&category) {
             return true;
@@ -120,15 +166,26 @@ impl IgnoreSet {
     }
 }
 
+/// What detectors learned along the way that is not a finding.
+#[derive(Debug, Default)]
+struct Notes {
+    hiccups: HiccupSummary,
+    incomplete: Vec<String>,
+    outlying: Vec<PathBuf>,
+    build_folders: Vec<PathBuf>,
+    area: Option<String>,
+}
+
 /// Everything a detector is allowed to know, gathered once.
 pub struct ScanContext {
     pub options: ScanOptions,
     pub protected: Arc<ProtectedPaths>,
     pub platform: Arc<dyn PlatformService>,
     pub apps: AppIndex,
-    pub libraries: Vec<GameLibrary>,
-    /// Lowercased names of processes running when the scan started.
-    pub processes: Vec<String>,
+    /// Where things are that belong to no project.
+    pub around: Surroundings,
+    /// What was running when the scan started.
+    pub processes: Processes,
     pub ignores: IgnoreSet,
     /// Directories an application maintains on the user's behalf.
     application_areas: Vec<PathBuf>,
@@ -138,7 +195,12 @@ pub struct ScanContext {
     /// Where applications are installed, and what each folder looked like.
     pub installs: crate::platform::InstallIndex,
     pub now_unix: i64,
+    /// When this look began. Whatever changes after it is not what was seen.
+    began_ns: i64,
     cancel: Arc<AtomicBool>,
+    /// Folders measured so far, shared between detectors.
+    pub measurements: measure::Measurements,
+    notes: std::sync::Mutex<Notes>,
     /// Directory profiles gathered during the shared traversal. Set once, by
     /// the scanner, between the walk and the probe phase.
     directories: std::sync::OnceLock<DirectoryIndex>,
@@ -151,21 +213,31 @@ impl ScanContext {
         ignores: IgnoreSet,
         cancel: Arc<AtomicBool>,
     ) -> ScanContext {
-        let mut protected_paths = ProtectedPaths::for_current_user();
+        let began_ns = crate::clock::now_ns();
+        let around = platform.surroundings();
+        let mut protected_paths = ProtectedPaths::for_home(platform.home_dir());
+        for folder in options
+            .roots
+            .iter()
+            .chain(&options.developer_roots)
+            .chain(&around.temporary)
+        {
+            protected_paths.approve(folder);
+        }
+        for folder in around.games.iter().flat_map(|library| library.folders()) {
+            protected_paths.open_library(&folder);
+        }
         // Scuttle's own database and quarantine drawer live inside a
         // directory Scuttle scans. Finding its own held items and offering to
         // quarantine them again would be absurd.
         crate::platform::protect_own_files(&mut protected_paths, platform.as_ref());
         crate::dependency_cache::protect_managed(
             &mut protected_paths,
-            &crate::dependency_cache::locations(
-                &platform.home_dir(),
-                &options.dependency_cache_locations,
-            ),
+            &options.dependency_cache_locations,
         );
+        ignores.protect(&mut protected_paths);
         let protected = Arc::new(protected_paths);
         let apps = AppIndex::new(platform.installed_apps());
-        let libraries = platform.game_libraries();
         let processes = platform.running_processes();
         let application_areas = platform.application_managed_roots();
         let installs = crate::platform::InstallIndex::new(platform.install_areas());
@@ -179,16 +251,77 @@ impl ScanContext {
             protected,
             platform,
             apps,
-            libraries,
+            around,
             processes,
             ignores,
             application_areas,
             cache_areas,
             installs,
-            now_unix: chrono::Utc::now().timestamp(),
+            now_unix: crate::clock::now_unix(),
+            began_ns,
             cancel,
+            measurements: Default::default(),
+            notes: Default::default(),
             directories: std::sync::OnceLock::new(),
         }
+    }
+
+    fn notes(&self) -> std::sync::MutexGuard<'_, Notes> {
+        self.notes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn note_trouble(&self, trouble: &[Hiccup]) {
+        let mut notes = self.notes();
+        for hiccup in trouble {
+            notes.hiccups.record(hiccup);
+        }
+    }
+
+    /// Something could not be looked at properly, in words for a person. Said
+    /// once, however often it happens.
+    pub fn note_incomplete(&self, what: impl Into<String>) {
+        let what = what.into();
+        let mut notes = self.notes();
+        if !notes.incomplete.contains(&what) {
+            notes.incomplete.push(what);
+        }
+    }
+
+    /// Is this only reached through a link? What applications keep is known by
+    /// its address, so a link there is not followed, and the scan says so.
+    pub fn is_behind_a_link(&self, folder: &std::path::Path) -> bool {
+        let Some(link) = paths::link_on_the_way(folder, self.protected.home()) else {
+            return false;
+        };
+        let shown = link.display();
+        match paths::resolved(&link) {
+            Some(place) if folder.exists() => self.note_incomplete(format!(
+                "{shown} leads to {}. Scuttle does not follow links in what applications keep",
+                place.display()
+            )),
+            Some(_) => {}
+            None => self.note_incomplete(format!(
+                "{shown} leads to a folder that is not there right now"
+            )),
+        }
+        true
+    }
+
+    /// Places outside the scanned folders that something inside them points
+    /// at and that point back, such as a repository's other checkouts.
+    pub fn note_outlying(&self, roots: &[PathBuf]) {
+        self.notes().outlying.extend(roots.iter().cloned());
+    }
+
+    /// One folder outside the scanned folders that projects inside them build
+    /// into.
+    pub fn note_build_folder(&self, folder: &std::path::Path) {
+        self.notes().build_folders.push(folder.to_path_buf());
+    }
+
+    /// What is being looked at right now, for the progress line.
+    pub fn looking_at(&self, area: impl Into<String>) {
+        self.notes().area = Some(area.into());
     }
 
     /// Hand the scanner's directory index to the detectors. Called once,
@@ -270,11 +403,7 @@ impl ScanContext {
     /// Is a process by this name running? `None` means "could not tell",
     /// which detectors must treat as "possibly yes".
     pub fn process_running(&self, name: &str) -> Option<bool> {
-        if self.processes.is_empty() {
-            return None;
-        }
-        let needle = name.to_lowercase();
-        Some(self.processes.iter().any(|p| p.contains(&needle)))
+        self.processes.running(name)
     }
 }
 
@@ -301,6 +430,7 @@ pub struct Finding {
     pub modified_unix: Option<i64>,
     pub accessed_unix: Option<i64>,
     pub created_unix: Option<i64>,
+    pub details: crate::model::Details,
 }
 
 impl Finding {
@@ -321,7 +451,7 @@ impl Finding {
             path: entry.path.clone(),
             display_name: display_name.into(),
             associated_app: None,
-            size: entry.size,
+            size: entry.on_disk,
             base_risk: Risk::Moderate,
             evidence: Vec::new(),
             remark: None,
@@ -330,6 +460,7 @@ impl Finding {
             modified_unix: entry.modified_unix,
             accessed_unix: entry.accessed_unix,
             created_unix: entry.created_unix,
+            details: Default::default(),
         }
     }
 
@@ -438,6 +569,10 @@ pub struct ScanSummary {
     pub finish_ms: u64,
     pub cancelled: bool,
     pub hiccups: HiccupSummary,
+    /// What could not be looked at, in words for a person. Empty when Scuttle
+    /// saw everything it was asked to.
+    #[serde(default)]
+    pub incomplete: Vec<String>,
 }
 
 /// Counts rather than paths: logging every unreadable path would leak the
@@ -464,6 +599,13 @@ impl HiccupSummary {
 
     pub fn total(&self) -> u64 {
         self.permission_denied + self.vanished + self.unreadable + self.loops_avoided
+    }
+
+    fn add(&mut self, other: &HiccupSummary) {
+        self.permission_denied += other.permission_denied;
+        self.vanished += other.vanished;
+        self.unreadable += other.unreadable;
+        self.loops_avoided += other.loops_avoided;
     }
 }
 
@@ -498,10 +640,15 @@ struct GuardedSink<'a> {
     observer: &'a dyn ScanObserver,
     scan_id: &'a str,
     candidates: Vec<CleanupCandidate>,
-    seen: HashMap<PathBuf, usize>,
+    seen: HashMap<PathBuf, Vec<usize>>,
     rejected_protected: u64,
     /// Ids handed out so far.
     issued: usize,
+    /// Parts of something that was kept as a whole, by that decision's key,
+    /// until it is clear whether the decision still stands.
+    held_back: Vec<(String, CleanupCandidate)>,
+    /// Decisions that no longer answer the question.
+    moot: Vec<String>,
 }
 
 impl<'a> GuardedSink<'a> {
@@ -514,7 +661,38 @@ impl<'a> GuardedSink<'a> {
             seen: HashMap::new(),
             rejected_protected: 0,
             issued: 0,
+            held_back: Vec::new(),
+            moot: Vec::new(),
         }
+    }
+
+    /// Is this out of bounds, whatever was found there? For a set that is
+    /// asked of each part, since the folder they share stays put.
+    fn is_out_of_bounds(&self, finding: &Finding, path: &std::path::Path) -> bool {
+        let table = &self.ctx.protected;
+        let forbidden = |p: &std::path::Path| table.is_protected(p) || table.is_too_shallow(p);
+        if finding.target_kind != TargetKind::Set {
+            return forbidden(path);
+        }
+        table.is_protected(path)
+            || finding
+                .details
+                .parts
+                .iter()
+                .any(|part| forbidden(&paths::normalize(&path.join(&part.rel))))
+    }
+
+    /// A finding already here that is an account of the same thing.
+    fn same_as(&self, new: &CleanupCandidate) -> Option<usize> {
+        self.seen.get(&new.path)?.iter().copied().find(|&index| {
+            let old = &self.candidates[index];
+            match (&old.details.facts, &new.details.facts) {
+                // One folder can hold several sets of parts.
+                (Some(a), Some(b)) => a.recogniser == b.recogniser && a.unit == b.unit,
+                (None, None) => true,
+                _ => old.target_kind != TargetKind::Set && new.target_kind != TargetKind::Set,
+            }
+        })
     }
 }
 
@@ -524,7 +702,15 @@ impl CandidateSink for GuardedSink<'_> {
 
         // 1. Nothing protected or structural ever becomes a finding, whatever
         //    the detector believes.
-        if self.ctx.protected.is_protected(&path) || self.ctx.protected.is_too_shallow(&path) {
+        if self.is_out_of_bounds(&finding, &path) || self.ctx.is_behind_a_link(&path) {
+            self.rejected_protected += 1;
+            return;
+        }
+
+        // 1b. What a tool manages by itself is judged by its own rules or not
+        //     at all, never by the size or age of some file inside.
+        let recognised = finding.details.facts.is_some();
+        if !recognised && self.ctx.protected.kept_by_tool(&path).is_some() {
             self.rejected_protected += 1;
             return;
         }
@@ -560,7 +746,16 @@ impl CandidateSink for GuardedSink<'_> {
         //     proposed as cleanup. This is the net under the Discord incident:
         //     a detector that mistakes an application's own `.exe` for a
         //     finished installer cannot get it into a sweep.
+        //     Something recognised by what made it is the exception: a
+        //     finished build looks exactly like an application, because it is
+        //     one. For those only the places where applications are installed
+        //     count.
         let is_dir = finding.target_kind == TargetKind::Directory;
+        let install = if recognised {
+            self.ctx.installs.reserved(&path)
+        } else {
+            self.ctx.installation_of(&path, is_dir)
+        };
         if finding.category == Category::Caches {
             // A cache is a specific folder an application rebuilds. It may
             // live beside the application; it must never *be* it, or hold it.
@@ -573,7 +768,7 @@ impl CandidateSink for GuardedSink<'_> {
             {
                 return;
             }
-        } else if let Some(install) = self.ctx.installation_of(&path, is_dir) {
+        } else if let Some(install) = install {
             if !finding
                 .evidence
                 .iter()
@@ -586,7 +781,7 @@ impl CandidateSink for GuardedSink<'_> {
                         how: install.kind.describe().to_string(),
                     }));
             }
-        } else if !matches!(finding.category, Category::DeveloperDebris)
+        } else if !recognised
             && self.ctx.is_application_managed(&path)
             && !finding
                 .evidence
@@ -598,57 +793,97 @@ impl CandidateSink for GuardedSink<'_> {
                 .push(ev(EvidenceKind::InsideApplicationData));
         }
 
-        // 4. The arithmetic. Detectors do not get a vote here.
-        let verdict = evidence::weigh(&finding.evidence, finding.base_risk);
-
-        // 5. A finding with nothing to say is noise, not a finding.
+        // 4. A finding with nothing to say is noise, not a finding.
         if finding.evidence.is_empty() {
             return;
         }
-
-        let fingerprint = crate::safety::observe(&path).unwrap_or(StateFingerprint {
-            size: finding.size,
-            modified_unix: finding.modified_unix,
-            is_dir: finding.target_kind == TargetKind::Directory,
-            child_count: None,
-        });
 
         // Ids come from a counter of their own, never from the list's length:
         // a better-evidenced finding that replaces another below does not grow
         // the list, and an id taken from its length was then handed out twice
         // — so the id a person reviewed could name a different finding.
         self.issued += 1;
-        let mut candidate = CleanupCandidate {
-            id: format!("{}-{}", self.scan_id, self.issued - 1),
-            detector: finding.detector.to_string(),
-            category: finding.category,
-            target_kind: finding.target_kind,
-            path,
-            display_name: finding.display_name,
-            associated_app: finding.associated_app,
-            size: finding.size,
-            confidence: verdict.confidence,
-            risk: verdict.risk,
-            recommended_action: verdict.action,
-            evidence: finding.evidence,
-            remark: finding.remark,
-            modified_unix: finding.modified_unix,
-            accessed_unix: finding.accessed_unix,
-            created_unix: finding.created_unix,
-            group_bytes: crate::model::group_footprint(&finding.group, finding.size),
-            group: finding.group,
-            fingerprint,
-            assessment: Default::default(),
-        };
-        crate::safety::assess::settle(&mut candidate, self.ctx.now_unix);
+        let id = format!("{}-{}", self.scan_id, self.issued - 1);
+        finding.path = path;
+        let candidate = judged(id, finding, self.ctx.now_unix, self.ctx.began_ns);
 
+        // 5. Something a person already chose to keep, unless there is news.
+        if let Some(candidate) = self.asked_before(candidate) {
+            self.list(candidate);
+        }
+    }
+}
+
+impl GuardedSink<'_> {
+    /// Hold a finding back if it was answered for: the thing itself, or part
+    /// of something that was kept as a whole.
+    fn asked_before(&mut self, candidate: CleanupCandidate) -> Option<CleanupCandidate> {
+        let kept = &self.ctx.ignores.kept;
+        if kept.is_empty() {
+            return Some(candidate);
+        }
+        let key = crate::kept::key_of(&candidate);
+        if let Some(decision) = kept.iter().find(|k| k.key == key) {
+            if decision.answers(&candidate) {
+                return None;
+            }
+            self.moot.push(key);
+            return Some(candidate);
+        }
+        let moving = candidate.moving_paths();
+        match kept.iter().find(|k| k.covers(&moving)) {
+            Some(decision) => {
+                self.held_back.push((decision.key.clone(), candidate));
+                None
+            }
+            None => Some(candidate),
+        }
+    }
+
+    /// Every detector has had its say. Parts of something whose answer no
+    /// longer stands are listed after all, and whatever would take a kept
+    /// thing along says so.
+    fn settle_decisions(&mut self) {
+        for (key, candidate) in std::mem::take(&mut self.held_back) {
+            if self.moot.contains(&key) {
+                self.list(candidate);
+            }
+        }
+        let standing: Vec<Kept> = self
+            .ctx
+            .ignores
+            .kept
+            .iter()
+            .filter(|k| !self.moot.contains(&k.key))
+            .cloned()
+            .collect();
+        if standing.is_empty() {
+            return;
+        }
+        for candidate in &mut self.candidates {
+            crate::kept::mark(candidate, &standing);
+            if !candidate.kept_inside.is_empty() {
+                crate::safety::assess::settle(candidate, self.ctx.now_unix);
+            }
+        }
+    }
+
+    fn list(&mut self, mut candidate: CleanupCandidate) {
         // 6. One object, one pile. When two detectors claim the same path the
         //    better-evidenced account wins, so a file is not shown twice.
-        if let Some(&existing) = self.seen.get(&candidate.path) {
+        if let Some(existing) = self.same_as(&candidate) {
             let incumbent = &self.candidates[existing];
-            let better = candidate.evidence.len() > incumbent.evidence.len()
-                || (candidate.evidence.len() == incumbent.evidence.len()
-                    && candidate.confidence > incumbent.confidence);
+            // Knowing what made something beats any amount of circumstance.
+            let known = |c: &CleanupCandidate| c.details.facts.is_some();
+            let better = match (known(&candidate), known(incumbent)) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => {
+                    candidate.evidence.len() > incumbent.evidence.len()
+                        || (candidate.evidence.len() == incumbent.evidence.len()
+                            && candidate.confidence > incumbent.confidence)
+                }
+            };
             if better {
                 // The replacement answers to the id already announced for this
                 // path, so nothing that heard of it is left holding an id that
@@ -660,16 +895,118 @@ impl CandidateSink for GuardedSink<'_> {
         }
 
         self.seen
-            .insert(candidate.path.clone(), self.candidates.len());
+            .entry(candidate.path.clone())
+            .or_default()
+            .push(self.candidates.len());
         self.observer.candidate(&candidate);
         self.candidates.push(candidate);
     }
+}
+
+/// What a detector noticed, as something a person can be asked about. The
+/// arithmetic happens here; detectors do not get a vote. `looked_ns` is when
+/// the look it comes from began: whatever changes after that is news.
+pub(crate) fn judged(
+    id: String,
+    finding: Finding,
+    now_unix: i64,
+    looked_ns: i64,
+) -> CleanupCandidate {
+    let verdict = evidence::weigh(&finding.evidence, finding.base_risk);
+    let fingerprint = crate::safety::observe(&finding.path).unwrap_or(StateFingerprint {
+        size: finding.size,
+        modified_unix: finding.modified_unix,
+        is_dir: finding.target_kind == TargetKind::Directory,
+        ..Default::default()
+    });
+    let fingerprint = StateFingerprint {
+        taken_ns: Some(looked_ns),
+        ..fingerprint
+    };
+    let mut candidate = CleanupCandidate {
+        id,
+        detector: finding.detector.to_string(),
+        category: finding.category,
+        target_kind: finding.target_kind,
+        path: finding.path,
+        display_name: finding.display_name,
+        associated_app: finding.associated_app,
+        size: finding.size,
+        confidence: verdict.confidence,
+        risk: verdict.risk,
+        recommended_action: verdict.action,
+        evidence: finding.evidence,
+        remark: finding.remark,
+        modified_unix: finding.modified_unix,
+        accessed_unix: finding.accessed_unix,
+        created_unix: finding.created_unix,
+        group_bytes: crate::model::group_footprint(&finding.group, finding.size),
+        group: finding.group,
+        fingerprint,
+        assessment: Default::default(),
+        details: finding.details,
+        within: None,
+        kept_inside: Vec::new(),
+    };
+    crate::safety::assess::settle(&mut candidate, now_unix);
+    candidate
+}
+
+/// What is left to say about something once part of it is not so any more.
+pub(crate) fn weighed_again(candidate: &mut CleanupCandidate, now_unix: i64) {
+    let verdict = evidence::weigh(&candidate.evidence, candidate.risk);
+    candidate.confidence = verdict.confidence;
+    candidate.risk = verdict.risk;
+    candidate.recommended_action = verdict.action;
+    crate::safety::assess::settle(candidate, now_unix);
 }
 
 /// Everything a finished scan produced.
 pub struct ScanOutcome {
     pub summary: ScanSummary,
     pub candidates: Vec<CleanupCandidate>,
+    /// Places outside the scanned folders that findings were made in; see
+    /// [`ScanContext::note_outlying`].
+    pub outlying: Vec<PathBuf>,
+    pub build_folders: Vec<PathBuf>,
+    /// Decisions to keep something that news about it has overtaken.
+    pub moot: Vec<String>,
+}
+
+/// Keep the progress line honest while a detector works on its own: show what
+/// it is looking at and how many files it has been through.
+fn with_progress(
+    ctx: &ScanContext,
+    observer: &dyn ScanObserver,
+    progress: &mut Progress,
+    work: impl FnOnce(&mut Progress),
+) {
+    let done = AtomicBool::new(false);
+    let before = progress.clone();
+    std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            let mut last = (0, None);
+            while !done.load(Ordering::Relaxed) {
+                std::thread::park_timeout(PROGRESS_INTERVAL * 2);
+                let area = ctx.notes().area.clone();
+                let files = ctx.measurements.seen.files.load(Ordering::Relaxed);
+                if done.load(Ordering::Relaxed) || last == (files, area.clone()) {
+                    continue;
+                }
+                observer.progress(&Progress {
+                    files_seen: before.files_seen + files,
+                    bytes_seen: before.bytes_seen
+                        + ctx.measurements.seen.bytes.load(Ordering::Relaxed),
+                    candidates_found: before.candidates_found,
+                    current_area: area.clone().unwrap_or_else(|| before.current_area.clone()),
+                });
+                last = (files, area);
+            }
+        });
+        work(progress);
+        done.store(true, Ordering::Relaxed);
+        watcher.thread().unpark();
+    });
 }
 
 /// Run a scan to completion, or until cancelled.
@@ -701,24 +1038,18 @@ pub fn run(
     let walk_started = std::time::Instant::now();
 
     // ---- one streaming pass per root -------------------------------------
-    let ordinary_roots = roots::deduplicate(ctx.options.roots.clone());
-    let developer_roots = if ctx.options.include_developer_debris {
-        roots::deduplicate(ctx.options.developer_roots.clone())
-    } else {
-        Vec::new()
-    };
-    let mut visited_roots: Vec<PathBuf> = Vec::new();
-    'roots: for (root, developer_only) in ordinary_roots
-        .iter()
-        .map(|r| (r, false))
-        .chain(developer_roots.iter().map(|r| (r, true)))
-    {
-        if visited_roots
-            .iter()
-            .any(|prior| paths::is_within(root, prior))
-        {
-            continue;
+    //
+    // Only the general roots. Project folders are gone through once, by the
+    // detector that understands them.
+    for why in &ctx.options.left_out {
+        ctx.note_incomplete(why.clone());
+    }
+    for root in ctx.options.roots.iter().chain(&ctx.options.developer_roots) {
+        if std::fs::symlink_metadata(root).is_err() {
+            ctx.note_incomplete(format!("{} is not there right now", root.display()));
         }
+    }
+    for root in &roots::deduplicate(ctx.options.roots.clone()) {
         if ctx.cancelled() {
             cancelled = true;
             break;
@@ -739,18 +1070,14 @@ pub fn run(
                 report_dirs: true,
             },
             |entry| {
-                if visited_roots
-                    .iter()
-                    .any(|prior| paths::is_within(&entry.path, prior))
-                {
-                    return Step::Continue;
-                }
                 progress.files_seen += 1;
-                progress.bytes_seen += entry.size;
+                progress.bytes_seen += entry.on_disk;
 
                 directories.observe(&entry);
-                for detector in detectors.iter_mut() {
-                    if !developer_only || detector.category() == Category::DeveloperDebris {
+                // Nothing is gained from a file a cloud drive has put away, and
+                // no detector may look inside one: that would fetch it.
+                if !entry.is_put_away() {
+                    for detector in detectors.iter_mut() {
                         detector.observe(&entry, ctx);
                     }
                 }
@@ -771,11 +1098,10 @@ pub fn run(
             |hiccup| hiccups.record(&hiccup),
         );
 
-        visited_roots.push(root.clone());
         observer.progress(&progress);
         if ctx.cancelled() {
             cancelled = true;
-            break 'roots;
+            break;
         }
     }
 
@@ -797,7 +1123,10 @@ pub fn run(
             observer.phase(Phase::Examining {
                 note: detector.rummaging_note().to_string(),
             });
-            detector.probe(ctx, &mut sink);
+            with_progress(ctx, observer, &mut progress, |progress| {
+                detector.probe(ctx, &mut sink);
+                progress.candidates_found = sink.candidates.len() as u64;
+            });
         }
     }
 
@@ -814,11 +1143,16 @@ pub fn run(
             observer.phase(Phase::Considering {
                 note: detector.rummaging_note().to_string(),
             });
-            detector.finish(ctx, &mut sink);
+            with_progress(ctx, observer, &mut progress, |progress| {
+                detector.finish(ctx, &mut sink);
+                progress.candidates_found = sink.candidates.len() as u64;
+            });
         }
     }
 
     let finish_ms = finish_started.elapsed().as_millis() as u64;
+    sink.settle_decisions();
+    let moot = std::mem::take(&mut sink.moot);
     let candidates = sink.candidates;
     progress.candidates_found = candidates.len() as u64;
     if sink.rejected_protected > 0 {
@@ -828,16 +1162,22 @@ pub fn run(
         );
     }
 
-    let reclaimable_bytes = candidates
-        .iter()
-        .filter(|c| c.recommended_action != RecommendedAction::InspectOnly)
-        .map(|c| c.size)
-        .sum();
+    let reclaimable_bytes = crate::accounting::union_bytes(
+        candidates
+            .iter()
+            .filter(|c| c.assessment.eligibility != crate::safety::assess::Eligibility::Blocked),
+    );
+    let notes = std::mem::take(&mut *ctx.notes());
+    hiccups.add(&notes.hiccups);
+    let mut incomplete = notes.incomplete;
+    if cancelled {
+        incomplete.insert(0, "The rummage was stopped before it finished".into());
+    }
 
     let summary = ScanSummary {
         scan_id: scan_id.to_string(),
-        files_seen: progress.files_seen,
-        bytes_seen: progress.bytes_seen,
+        files_seen: progress.files_seen + ctx.measurements.seen.files.load(Ordering::Relaxed),
+        bytes_seen: progress.bytes_seen + ctx.measurements.seen.bytes.load(Ordering::Relaxed),
         candidates_found: candidates.len() as u64,
         reclaimable_bytes,
         duration_ms: started.elapsed().as_millis() as u64,
@@ -846,6 +1186,7 @@ pub fn run(
         finish_ms,
         cancelled,
         hiccups,
+        incomplete,
     };
 
     observer.phase(Phase::Finished);
@@ -854,13 +1195,16 @@ pub fn run(
     ScanOutcome {
         summary,
         candidates,
+        outlying: roots::deduplicate(notes.outlying),
+        build_folders: roots::deduplicate(notes.build_folders),
+        moot,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Confidence;
+    use crate::model::{Confidence, RecommendedAction};
     use std::sync::Mutex;
 
     /// Collects everything a scan emitted.
@@ -913,6 +1257,7 @@ mod tests {
             ext: crate::safety::paths::extension(path).unwrap_or_default(),
             path: path.to_path_buf(),
             size,
+            on_disk: size,
             modified_unix: Some(1_700_000_000),
             accessed_unix: Some(1_700_000_000),
             created_unix: None,
@@ -966,6 +1311,70 @@ mod tests {
             &recorder,
         );
         (outcome.candidates, recorder)
+    }
+
+    fn large(path: &std::path::Path, because: Vec<EvidenceKind>) -> Finding {
+        because.into_iter().fold(
+            Finding::new("puppet", Category::Oddments, &entry(path, 100), "it"),
+            Finding::with,
+        )
+    }
+
+    #[test]
+    fn a_kept_thing_and_its_parts_come_back_only_with_news() {
+        let mut h = harness();
+        let whole = h.home.join("Downloads/whole");
+        let part = whole.join("part");
+        std::fs::create_dir_all(&part).unwrap();
+        let old = || vec![EvidenceKind::LargeSize { bytes: 100 }];
+        let (first, _) = run_puppet(&h, vec![large(&whole, old())]);
+        h.ctx.ignores.kept = vec![Kept::of(&first[0], 1)];
+
+        let around = h.home.join("Downloads");
+        let everything = |why: Vec<EvidenceKind>| {
+            vec![
+                large(&part, old()),
+                large(&whole, why),
+                large(&around.join("other"), old()),
+            ]
+        };
+        let outcome = |h: &Harness, findings| {
+            run(
+                "scan2",
+                &h.ctx,
+                vec![Box::new(Puppet { findings })],
+                &SilentObserver,
+            )
+        };
+        let quiet = outcome(&h, everything(old()));
+        assert_eq!(quiet.candidates.len(), 1, "{:#?}", quiet.candidates);
+        assert!(quiet.moot.is_empty());
+
+        let mut news = old();
+        news.push(EvidenceKind::OriginGone {
+            what: "its project".into(),
+        });
+        let loud = outcome(&h, everything(news));
+        assert_eq!(loud.candidates.len(), 3);
+        assert_eq!(loud.moot.len(), 1, "the decision is asked about again");
+    }
+
+    #[test]
+    fn what_would_take_a_kept_thing_along_says_so() {
+        let mut h = harness();
+        let around = h.home.join("Downloads/around");
+        let kept = around.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        let old = || vec![EvidenceKind::LargeSize { bytes: 100 }];
+        let (first, _) = run_puppet(&h, vec![large(&kept, old())]);
+        h.ctx.ignores.kept = vec![Kept::of(&first[0], 1)];
+        let (found, _) = run_puppet(&h, vec![large(&around, old())]);
+        assert_eq!(found[0].kept_inside, ["it"]);
+        assert!(found[0]
+            .assessment
+            .cautions
+            .iter()
+            .any(|c| c.kind == crate::safety::assess::CautionKind::HoldsKept));
     }
 
     #[test]

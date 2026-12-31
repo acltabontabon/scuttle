@@ -130,11 +130,11 @@ export function limitations(version) {
     '',
     '| Find it | Understand it | Decide what stays |',
     '| --- | --- | --- |',
-    '| Rummage through leftovers, screenshots, installers, caches and duplicates. | See the evidence, confidence and risk behind each finding. | Review moves, keep items you want, and restore from the drawer. |',
+    '| Rummage through old builds, caches, leftovers, installers and duplicates. | See why each one turned up and what it costs if it goes. | Review every move, keep what you want, and put things back from the Drawer. |',
     '',
     '**Organization gives files a home in ordinary folders.** It does not free storage, and organized files never expire. Find Undo in Organization history; it checks each file and leaves changed files or conflicting original paths alone.',
     '',
-    '**The drawer keeps a moved copy on disk.** Moving something there does not free space. Only permanently removing it does. Caches and re-downloadable installers may expire after your chosen retention period; other items stay until you remove them.',
+    '**The Drawer keeps things on the drive they came from.** Moving something there does not free space. Only removing it for good does. What can be built or downloaded again may expire after your chosen retention period; other items stay until you remove them.',
     '',
     '<details>',
     '<summary><strong>Updates & platform details</strong></summary>',
@@ -149,7 +149,7 @@ export function limitations(version) {
     '- **Linux is not supported yet.** Scuttle compiles there, but it knows nothing',
     '  about where a Linux system keeps things, so there is no Linux download.',
     '- Nothing goes to the Trash or the Recycle Bin. Emptying the drawer is permanent.',
-    '- Whole folders on another drive cannot be moved into the drawer.',
+    '- Things on a drive Scuttle may not write to cannot be moved into the Drawer.',
     '',
     '</details>',
     '',
@@ -165,16 +165,16 @@ export function releaseBody(version, section, { media = null, checksums = '' } =
     '',
     `<img src="https://raw.githubusercontent.com/${REPO}/v${version}/src-tauri/icons/128x128.png" width="80" alt="Scuttle">`,
     '',
-    '# Find what’s out of place.<br>Decide where it belongs.',
+    '# Find what’s in the way.<br>Decide what goes.',
     '',
-    '**Make room. Gather scattered files. Keep the final say.**',
+    '**Make room. Know why. Keep the final say.**',
     '',
     `Scuttle ${version} · macOS & Windows · Free & open source`,
     '',
     '</div>',
     '',
   ];
-  if (media) parts.push(`![Scuttle: review what turned up and choose where it belongs](https://raw.githubusercontent.com/${REPO}/v${version}/docs/media/${media})`, '');
+  if (media) parts.push(`![Scuttle: what turned up, why, and what can go](https://raw.githubusercontent.com/${REPO}/v${version}/docs/media/${media})`, '');
   const detailStart = section.includes('### Highlights') ? section.search(/^### (Fixed|Changed|Added)$/m) : -1;
   const summary = detailStart < 0 ? section : section.slice(0, detailStart).trim();
   parts.push('## What’s new', '', summary, '', downloads(version));

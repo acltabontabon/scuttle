@@ -6,7 +6,7 @@ use super::apps::{AppSource, InstalledApp};
 use super::caches::{self, CacheRule};
 use super::games::{self, GameLibrary};
 use super::util;
-use super::{InstallAreas, KnownLocation, LocationRole, PlatformService};
+use super::{InstallAreas, KnownLocation, PlatformService, Surroundings};
 use crate::{Result, ScuttleError};
 
 pub struct MacPlatformService {
@@ -85,43 +85,28 @@ impl PlatformService for MacPlatformService {
         "macos"
     }
 
+    fn surroundings(&self) -> Surroundings {
+        Surroundings::of_current_user(self.home.clone(), self.game_libraries())
+    }
+
+    fn other_drives(&self) -> Vec<PathBuf> {
+        util::other_drives(&self.home)
+    }
+
     fn default_scan_roots(&self) -> Vec<KnownLocation> {
-        let l = |rel: &str, label: &str, role: LocationRole| KnownLocation {
-            path: self.home.join(rel),
-            label: label.to_string(),
-            role,
-        };
-        let mut roots = vec![
-            l("Downloads", "Downloads", LocationRole::Downloads),
-            l("Desktop", "Desktop", LocationRole::Desktop),
-            l(
-                "Library/Application Support",
-                "Application Support",
-                LocationRole::ApplicationSupport,
-            ),
-            l("Library/Caches", "Caches", LocationRole::Caches),
-            l("Library/Logs", "Logs", LocationRole::Logs),
-            l(
-                "Library/Developer",
-                "Developer",
-                LocationRole::DeveloperCache,
-            ),
-            l(
-                "Pictures/Screenshots",
-                "Screenshots",
-                LocationRole::Screenshots,
-            ),
-        ];
-        let steam = self.steam_root();
-        if steam.is_dir() {
-            roots.push(KnownLocation {
-                path: steam.join("steamapps"),
-                label: "Steam library".into(),
-                role: LocationRole::GameData,
-            });
-        }
-        roots.retain(|r| r.path.is_dir());
-        roots
+        [
+            ("Downloads", "Downloads"),
+            ("Desktop", "Desktop"),
+            ("Application Support", "Library/Application Support"),
+            ("Caches", "Library/Caches"),
+            ("Logs", "Library/Logs"),
+            ("Developer", "Library/Developer"),
+            ("Screenshots", "Pictures/Screenshots"),
+        ]
+        .into_iter()
+        .map(|(label, rel)| KnownLocation::new(label, self.home.join(rel)))
+        .filter(|known| util::is_folder_or_away(&known.path))
+        .collect()
     }
 
     fn screenshot_locations(&self) -> Vec<PathBuf> {
@@ -171,7 +156,7 @@ impl PlatformService for MacPlatformService {
         // Two copies of an asset inside two installed games are the games'
         // business, not the user's.
         for library in self.game_libraries() {
-            roots.extend(library.install_roots);
+            roots.extend(library.folders());
         }
         roots.retain(|path| path.is_dir());
         roots
@@ -216,16 +201,8 @@ impl PlatformService for MacPlatformService {
         {
             libraries.push(epic);
         }
-        libraries
-    }
-
-    fn running_processes(&self) -> Vec<String> {
-        util::capture("ps", &["-axco", "command"])
-            .lines()
-            .skip(1)
-            .map(|l| l.trim().to_lowercase())
-            .filter(|l| !l.is_empty())
-            .collect()
+        let settled = libraries.into_iter().map(|l| l.settled(&self.home));
+        settled.collect()
     }
 
     fn reveal(&self, path: &Path) -> Result<()> {
@@ -278,7 +255,13 @@ impl PlatformService for MacPlatformService {
         InstallAreas {
             containers,
             explicit: Vec::new(),
+            libraries: self
+                .game_libraries()
+                .iter()
+                .flat_map(GameLibrary::folders)
+                .collect(),
         }
+        .settled(&self.home)
     }
 
     fn own_data_dirs(&self) -> Vec<PathBuf> {
@@ -294,9 +277,40 @@ impl PlatformService for MacPlatformService {
     }
 }
 
+/// From here on, opening a file whose contents are only in the cloud fails
+/// instead of fetching it.
+pub fn leave_the_cloud_alone() {
+    use std::ffi::c_int;
+    extern "C" {
+        fn setiopolicy_np(kind: c_int, scope: c_int, policy: c_int) -> c_int;
+    }
+    const FETCH_ON_OPEN: c_int = 3;
+    const WHOLE_PROCESS: c_int = 0;
+    const OFF: c_int = 1;
+    // SAFETY: three integers in, one out.
+    if unsafe { setiopolicy_np(FETCH_ON_OPEN, WHOLE_PROCESS, OFF) } != 0 {
+        tracing::warn!("macOS would not agree to leave files in the cloud where they are");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_agrees_to_leave_the_cloud_alone() {
+        use std::ffi::c_int;
+        extern "C" {
+            fn getiopolicy_np(kind: c_int, scope: c_int) -> c_int;
+        }
+        leave_the_cloud_alone();
+        // SAFETY: two integers in, one out.
+        assert_eq!(unsafe { getiopolicy_np(3, 0) }, 1);
+        // Files that are really here are read as ever.
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("here"), "yes").unwrap();
+        assert_eq!(std::fs::read(tmp.path().join("here")).unwrap(), b"yes");
+    }
 
     #[test]
     fn a_bundle_with_a_plist_is_read() {
@@ -354,18 +368,10 @@ mod tests {
     }
 
     #[test]
-    fn scan_roots_all_exist_and_are_absolute() {
+    fn scan_roots_are_absolute_and_have_a_name() {
         for root in MacPlatformService::new().default_scan_roots() {
             assert!(root.path.is_absolute());
-            assert!(root.path.is_dir(), "{} does not exist", root.path.display());
             assert!(!root.label.is_empty());
         }
-    }
-
-    #[test]
-    fn process_listing_returns_something_on_a_live_machine() {
-        let processes = MacPlatformService::new().running_processes();
-        assert!(!processes.is_empty());
-        assert!(processes.iter().all(|p| p == &p.to_lowercase()));
     }
 }

@@ -90,17 +90,17 @@ impl Detector for DuplicateDetector {
         // Reading file contents is the expensive part of this detector, and
         // it is embarrassingly parallel. The sink is not `Send`, so the work
         // happens across threads and the emission happens after, in order.
-        let identical_sets: Vec<(u64, Vec<FileEntry>)> = groups
+        let identical_sets: Vec<Vec<FileEntry>> = groups
             .into_par_iter()
             .filter(|_| !ctx.cancelled())
             .flat_map(|(size, entries)| resolve_group(size, entries, || ctx.cancelled()))
             .collect();
 
-        for (size, identical) in identical_sets {
+        for identical in identical_sets {
             if ctx.cancelled() {
                 return;
             }
-            emit_group(identical, size, ctx, sink);
+            emit_group(identical, ctx, sink);
         }
     }
 }
@@ -114,26 +114,24 @@ fn resolve_group(
     size: u64,
     entries: Vec<FileEntry>,
     cancelled: impl Fn() -> bool,
-) -> Vec<(u64, Vec<FileEntry>)> {
+) -> Vec<Vec<FileEntry>> {
     let mut by_probe: HashMap<[u8; 32], Vec<FileEntry>> = HashMap::new();
     let mut seen_paths = HashSet::new();
-    let mut seen_files = HashSet::new();
     for entry in entries {
         if cancelled() {
             return Vec::new();
         }
-        // Hard links share one allocation: deleting an extra name does not
-        // reclaim another copy. Overlapping roots may also offer a path twice.
+        // Overlapping roots may offer a path twice.
         if !seen_paths.insert(entry.path.clone()) {
             continue;
         }
-        let Ok(identity) = fsx::identity_of(&entry.path) else {
+        // Several names for one file, or clones of it, are stored once:
+        // removing one of them gives nothing back.
+        let Ok(meta) = std::fs::symlink_metadata(&entry.path) else {
             continue;
         };
-        if let Some(id) = identity.file_id {
-            if !seen_files.insert(id) {
-                continue;
-            }
+        if fsx::shared(&entry.path, &meta).is_some() {
+            continue;
         }
         if let Some(probe) = probe_fingerprint(&entry.path, size) {
             by_probe.entry(probe).or_default().push(entry);
@@ -159,24 +157,20 @@ fn resolve_group(
                 continue;
             }
             identical.sort_by_key(|e| std::cmp::Reverse(e.modified_unix.unwrap_or(0)));
-            out.push((size, identical));
+            out.push(identical);
         }
     }
     out
 }
 
 /// Turn a set of identical files into one finding.
-fn emit_group(
-    identical: Vec<FileEntry>,
-    size: u64,
-    ctx: &ScanContext,
-    sink: &mut dyn CandidateSink,
-) {
+fn emit_group(identical: Vec<FileEntry>, ctx: &ScanContext, sink: &mut dyn CandidateSink) {
     let copies = identical.len();
     // The newest is the obvious keeper; the oldest is what Scuttle proposes
     // acting on. Both are suggestions the reader can overrule.
     let newest = &identical[0];
     let oldest = identical.last().expect("group is non-empty");
+    let redundant: u64 = identical[1..].iter().map(|e| e.on_disk).sum();
 
     let group: Vec<GroupMember> = identical
         .iter()
@@ -200,7 +194,7 @@ fn emit_group(
     // report one copy's size: correct for a pair by coincidence, and an
     // understatement for every larger set — five identical 2 GB files were
     // reported as 2 GB when 8 GB was redundant.
-    .size(size * (copies as u64 - 1))
+    .size(redundant)
     .with(EvidenceKind::ExactDuplicate {
         copies: (copies - 1) as u32,
     });
@@ -212,7 +206,7 @@ fn emit_group(
     }
 
     finding.group = group;
-    sink.emit(finding.saying(remark(copies, size * (copies as u64 - 1), &identical)));
+    sink.emit(finding.saying(remark(copies, redundant, &identical)));
 }
 
 /// What Scuttle says about a set of copies. Derived from where they live:
@@ -606,6 +600,7 @@ mod tests {
         let entry = |path: PathBuf| FileEntry {
             path,
             size: 128,
+            on_disk: 128,
             name: String::new(),
             ext: String::new(),
             modified_unix: None,
@@ -621,6 +616,28 @@ mod tests {
             || false,
         );
         assert!(found.is_empty(), "one allocation is not three copies");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_clone_is_not_an_extra_copy_but_a_real_one_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = |name: &str| tmp.path().join(name);
+        std::fs::write(path("a"), vec![7; 64 * 1024]).unwrap();
+        // The standard library clones on macOS, as Finder does.
+        std::fs::copy(path("a"), path("clone")).unwrap();
+        std::fs::write(path("written"), vec![7; 64 * 1024]).unwrap();
+        std::fs::write(path("again"), vec![7; 64 * 1024]).unwrap();
+        let entry = |name: &str| FileEntry {
+            path: path(name),
+            ..FileEntry::for_directory(&path(name), 64 * 1024, 0)
+        };
+        let found = |names: &[&str]| {
+            let entries = names.iter().map(|name| entry(name)).collect();
+            resolve_group(64 * 1024, entries, || false)
+        };
+        assert!(found(&["a", "clone"]).is_empty());
+        assert_eq!(found(&["a", "clone", "written", "again"])[0].len(), 2);
     }
 
     #[test]

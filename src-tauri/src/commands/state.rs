@@ -15,14 +15,14 @@ use crate::scanning::{
     self, CleanupObserver, Phase, Progress, ScanContext, ScanObserver, ScanOptions, ScanSummary,
 };
 use crate::space::SpaceOverview;
-use crate::storage::{QuarantineRecord, ScanKind, Settings, Store};
+use crate::storage::{ScanKind, Settings, Store};
 use crate::{Result, ScuttleError};
 
 /// What the safety gate needs, gathered once. Building the protected-path table
 /// costs something, and a run over many findings should not rebuild it for each.
 pub struct ActionScope {
     protected: ProtectedPaths,
-    roots: Vec<PathBuf>,
+    reach: Reach,
     installs: crate::platform::InstallAreas,
     platform: Arc<dyn PlatformService>,
 }
@@ -35,13 +35,24 @@ impl ActionScope {
     ) -> ActionContext<'a> {
         ActionContext {
             protected: &self.protected,
-            allowed_roots: &self.roots,
+            allowed_roots: &self.reach.roots,
+            build_folders: &self.reach.build_folders,
             bidding,
             acknowledged,
             installs: &self.installs,
-            developer_platform: Some(self.platform.as_ref()),
+            platform: Some(self.platform.as_ref()),
+            cancel: None,
+            glance: None,
         }
     }
+}
+
+/// How far the most recent scan went. Nothing outside it can be acted on.
+#[derive(Debug, Clone, Default)]
+struct Reach {
+    roots: Vec<PathBuf>,
+    /// See [`ActionContext::build_folders`].
+    build_folders: Vec<PathBuf>,
 }
 
 /// Shared, cheap to clone, safe to hand to a worker thread.
@@ -52,11 +63,11 @@ pub struct AppState {
 
 struct Inner {
     store: Arc<Store>,
+    started_over: bool,
     platform: Arc<dyn PlatformService>,
     /// `Some` while a rummage is running.
     running: Mutex<Option<RunningScan>>,
-    /// The roots of the most recent scan. Nothing outside them can be acted on.
-    allowed_roots: Mutex<Vec<PathBuf>>,
+    reach: Mutex<Reach>,
     dependency_cache_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Who, if anyone, is changing files or the Drawer right now.
     gate: Mutex<Option<GateHold>>,
@@ -126,8 +137,7 @@ pub enum Operation {
     Move,
     Organize,
     Restore,
-    EmptyDrawer,
-    RemoveItem,
+    Remove,
     Refresh,
     Sweep,
     /// Keeping or ignoring a finding: quick, but it changes what a selection
@@ -146,8 +156,7 @@ impl Operation {
             Operation::Organize => "organizing files",
             Operation::Move => "moving files into the Drawer",
             Operation::Restore => "putting something back",
-            Operation::EmptyDrawer => "emptying the Drawer",
-            Operation::RemoveItem => "removing something from the Drawer",
+            Operation::Remove => "removing things from the Drawer",
             Operation::Refresh => "reviewing findings again",
             Operation::Sweep => "tidying the Drawer",
             Operation::Decide => "updating the findings",
@@ -245,25 +254,43 @@ impl InstallLease {
 
 impl AppState {
     pub fn new(platform: Arc<dyn PlatformService>) -> Result<AppState> {
-        let store = Arc::new(Store::open(&platform.data_dir().join("scuttle.db"))?);
+        let (store, damaged) = Store::open_or_start_over(&platform.data_dir().join("scuttle.db"))?;
+        let store = Arc::new(store);
         std::fs::create_dir_all(platform.quarantine_root())?;
+        if damaged.is_some() {
+            for drive in platform.other_drives() {
+                let drawer = drive.join(crate::quarantine::drawers::FOLDER);
+                if drawer.is_dir() {
+                    store.remember_drawer(&drawer, super::now_unix())?;
+                }
+            }
+        }
 
         // Restore the exact completed scan boundary, including explicit roots.
         // Before the first scan, use the same resolution as a fresh rummage.
         let settings = store.settings()?;
-        let roots = store
-            .latest_scan()?
-            .map(|scan| scan.roots)
-            .unwrap_or_else(|| {
-                scanning::roots::resolve(platform.as_ref(), &settings, None, None).all_roots()
-            });
+        let latest = store.latest_scan().unwrap_or_else(|error| {
+            tracing::warn!(%error, "the last scan could not be read back");
+            None
+        });
+        let reach = match latest {
+            Some(scan) => Reach {
+                roots: scan.roots,
+                build_folders: scan.build_folders,
+            },
+            None => Reach {
+                roots: scanning::roots::resolve(platform.as_ref(), &settings).all_roots(),
+                build_folders: Vec::new(),
+            },
+        };
 
-        Ok(AppState {
+        let state = AppState {
             inner: Arc::new(Inner {
                 store,
+                started_over: damaged.is_some(),
                 platform,
                 running: Mutex::new(None),
-                allowed_roots: Mutex::new(roots),
+                reach: Mutex::new(reach),
                 dependency_cache_cancel: Mutex::new(None),
                 gate: Mutex::new(None),
                 jobs: Mutex::new(super::moves::JobBook::default()),
@@ -276,7 +303,19 @@ impl AppState {
                 scheduler: Mutex::new(None),
                 launched_unix: super::now_unix(),
             }),
-        })
+        };
+        if state.started_over() {
+            let drives = state.platform().other_drives();
+            let found = state.quarantine()?.readopt(&drives)?;
+            tracing::info!(found, "accounted for what the drawer holds again");
+        }
+        Ok(state)
+    }
+
+    /// Was the database damaged, so that this run began a new one? Settings
+    /// and decisions are gone then; what the Drawer holds is not.
+    pub fn started_over(&self) -> bool {
+        self.inner.started_over
     }
 
     pub fn launched_unix(&self) -> i64 {
@@ -389,7 +428,7 @@ impl AppState {
     /// a rummage would not.
     pub fn resolved_roots(&self) -> Vec<PathBuf> {
         let settings = self.store().settings().unwrap_or_default();
-        scanning::roots::resolve(self.platform().as_ref(), &settings, None, None).all_roots()
+        scanning::roots::resolve(self.platform().as_ref(), &settings).all_roots()
     }
 
     pub fn clone_handle(&self) -> AppState {
@@ -453,7 +492,10 @@ impl AppState {
         });
         drop(running);
 
-        *self.lock_roots() = options.all_roots();
+        *self.lock_reach() = Reach {
+            roots: options.all_roots(),
+            build_folders: Vec::new(),
+        };
         Ok(id)
     }
 
@@ -673,19 +715,20 @@ impl AppState {
         Ok(summary)
     }
 
-    /// One background check: metadata only, bounded in time, yielding to
+    /// One background check: on one thread, bounded in time, yielding to
     /// anything the user does.
     ///
     /// Everything that makes a rummage trustworthy applies unchanged — the
     /// same operation gate, the same ignore lists, the same safety guard on
-    /// every candidate, the same roots. The differences are that it reads no
-    /// file contents (see [`crate::detectors::glance_set`]) and that it gives
-    /// up when asked. It moves nothing, deletes nothing and selects nothing.
+    /// every candidate, the same roots. The differences are that it opens
+    /// nobody's own files (see [`crate::detectors::glance_set`]) and that it
+    /// gives up when asked. It moves nothing, deletes nothing and selects
+    /// nothing.
     pub fn run_glance(&self, budget_secs: u64) -> Result<crate::scanning::ScanOutcome> {
         let settings = self.store().settings()?;
-        let options = scanning::roots::resolve(self.platform().as_ref(), &settings, None, None);
+        let options = scanning::roots::resolve(self.platform().as_ref(), &settings);
         if options.all_roots().is_empty() {
-            return Err(ScuttleError::Refused("There is nowhere to look.".into()));
+            return Err(options.nowhere_to_look());
         }
 
         let scan_id = self.start_scan_as(&options, ScanKind::Glance, Priority::Background)?;
@@ -817,7 +860,21 @@ impl AppState {
                 self.store()
                     .organization_put("inventory", "latest", &inventory)?;
             }
+            // Projects can lead a scan a little further than it was sent: to
+            // another checkout of a repository, or a shared build folder.
+            let reach = Reach {
+                roots: scanning::roots::deduplicate(
+                    [options.all_roots(), outcome.outlying.clone()].concat(),
+                ),
+                build_folders: outcome.build_folders.clone(),
+            };
+            self.store()
+                .widen_scan(scan_id, &reach.roots, &reach.build_folders)?;
+            *self.lock_reach() = reach;
             self.store().save_candidates(scan_id, &outcome.candidates)?;
+            for key in &outcome.moot {
+                self.store().unignore(scanning::IgnoreKind::Kept, key)?;
+            }
             self.record_reviewed_sets(&outcome.candidates, &ctx);
             self.store()
                 .finish_scan(&outcome.summary, super::now_unix())?;
@@ -843,24 +900,13 @@ impl AppState {
     /// A failure here costs a finding its ability to be moved file by file — it
     /// will ask to be reviewed again — and never fails the scan.
     fn record_reviewed_sets(&self, candidates: &[CleanupCandidate], ctx: &ScanContext) {
-        let rules = self.inner.platform.cache_rules();
         for candidate in candidates.iter().filter(|c| c.is_shared_contents()) {
             if ctx.cancelled() {
                 return;
             }
-            let settle_secs = rules
-                .iter()
-                .find(|rule| {
-                    crate::safety::paths::normalize(&rule.path)
-                        == crate::safety::paths::normalize(&candidate.path)
-                })
-                .map(|rule| rule.settle_secs)
-                .unwrap_or(0);
             let cancelled = || ctx.cancelled();
             let policy = scanning::snapshot::SnapshotPolicy {
                 protected: &ctx.protected,
-                settle_secs,
-                now_unix: super::now_unix(),
                 cancelled: &cancelled,
                 limit: scanning::snapshot::MAX_ENTRIES,
             };
@@ -872,131 +918,117 @@ impl AppState {
         }
     }
 
-    /// Move a candidate into the drawer on Scuttle's own judgement, through
-    /// the safety gate. Bound by the verdicts Scuttle computed, because in
-    /// this path nobody looked at the item.
-    pub fn hold(&self, candidate: &CleanupCandidate) -> Result<QuarantineRecord> {
-        self.hold_with(candidate, Bidding::Scuttle, &[])
-    }
-
-    /// Move a candidate the user picked out by hand. Same gate, same protected
-    /// table, same containment and staleness checks — the only thing that
-    /// changes is that Scuttle's own "not suggested" verdict stops being
-    /// binding, because someone looked and decided. See [`Bidding`].
-    pub fn hold_for_user(
-        &self,
-        candidate: &CleanupCandidate,
-        acknowledged: &[CautionKind],
-    ) -> Result<QuarantineRecord> {
-        self.hold_with(candidate, Bidding::User, acknowledged)
-    }
-
-    fn hold_with(
-        &self,
-        candidate: &CleanupCandidate,
-        bidding: Bidding,
-        acknowledged: &[CautionKind],
-    ) -> Result<QuarantineRecord> {
-        let scope = self.action_scope();
-        let ctx = scope.ctx(bidding, acknowledged);
-        let quarantine = self.quarantine()?;
-
-        if candidate.is_shared_contents() {
-            // A shared folder is cleaned file by file from its reviewed set;
-            // the folder itself is never what moves. The caller of this
-            // blocking helper wants one record or one refusal, so a run that
-            // moved nothing is reported as the first reason it did not.
-            let outcome = quarantine.hold_contents(
-                candidate,
-                &ctx,
-                super::now_unix(),
-                false,
-                &crate::quarantine::transfer::Ctl::none(),
-                &crate::quarantine::contents::Unobserved,
-            )?;
-            return match outcome.record {
-                Some(record) => Ok(record),
-                None => Err(match outcome.issues.groups().first() {
-                    Some(group) => crate::quarantine::transfer::FsFailure {
-                        kind: group.kind,
-                        phase: group.phase,
-                        os_code: group.os_code,
-                        item: group.samples.first().cloned().unwrap_or_default(),
-                    }
-                    .into(),
-                    None => ScuttleError::Stale("There was nothing left in it to move.".into()),
-                }),
-            };
-        }
-        quarantine.hold(candidate, &ctx, super::now_unix())
-    }
-
     /// The safety gate's inputs for the current scan roots.
+    ///
+    /// What a person asked Scuttle to leave alone is as good as protected
+    /// here, whenever they said so.
     pub fn action_scope(&self) -> ActionScope {
+        let mut protected = self.protected_paths();
+        match self.store().ignore_set() {
+            Ok(decided) => decided.protect(&mut protected),
+            // Not knowing what was ruled out rules everything out.
+            Err(error) => {
+                tracing::error!(%error, "could not read what is to be left alone");
+                protected.also_protect(
+                    "Scuttle could not read what you asked it to leave alone",
+                    self.platform().home_dir(),
+                );
+            }
+        }
         ActionScope {
-            protected: self.protected_paths(),
-            roots: self.lock_roots().clone(),
+            protected,
+            reach: self.lock_reach().clone(),
             installs: self.inner.platform.install_areas(),
             platform: Arc::clone(&self.inner.platform),
         }
     }
 
-    /// Take a fresh reviewed set of the files each finding covers, and
-    /// re-measure it, so it can be looked at and chosen again. Never moves
-    /// anything, and never starts a move.
-    ///
-    /// For a shared folder that is a new set of its eligible files; for
-    /// anything else it is a fresh fingerprint of what is there now. Either way
-    /// the finding is returned as it now stands, and it is the person's call
-    /// what to do with it.
-    pub fn refresh_findings(&self, ids: &[String]) -> Result<Vec<CleanupCandidate>> {
-        let scope = self.action_scope();
-        let rules = self.inner.platform.cache_rules();
-        let mut refreshed = Vec::new();
-        for id in ids {
-            let candidate = match self.store().candidate(id) {
-                Ok(candidate) => candidate,
-                Err(_) => continue,
-            };
-            let ctx = scope.ctx(Bidding::User, &[]);
-            if candidate.is_shared_contents() {
-                // Structural checks only: the reviewed set replaces the
-                // freshness comparison.
-                if crate::safety::authorize_contents(&candidate, &ctx).is_err() {
-                    continue;
-                }
-                let settle_secs = rules
-                    .iter()
-                    .find(|rule| {
-                        crate::safety::paths::normalize(&rule.path)
-                            == crate::safety::paths::normalize(&candidate.path)
-                    })
-                    .map(|rule| rule.settle_secs)
-                    .unwrap_or(0);
-                let never = || false;
-                let policy = scanning::snapshot::SnapshotPolicy {
-                    protected: &scope.protected,
-                    settle_secs,
-                    now_unix: super::now_unix(),
-                    cancelled: &never,
-                    limit: scanning::snapshot::MAX_ENTRIES,
-                };
-                scanning::snapshot::record(self.store(), &candidate.id, &candidate.path, &policy)?;
-            } else {
-                if crate::safety::authorize_path(&candidate.path, candidate.target_kind, &ctx)
-                    .is_err()
-                {
-                    continue;
-                }
-                let fingerprint = crate::safety::observe(&candidate.path)?;
-                self.store()
-                    .update_fingerprint(&candidate.id, &fingerprint)?;
+    /// Take a finding out of the results, and do not bring it up again unless
+    /// there is something new to say about it.
+    pub fn keep(&self, id: &str) -> Result<()> {
+        // Changing the findings while a move works from them would pull the
+        // rug from under it.
+        let _guard = self.begin_operation(Operation::Decide)?;
+        let store = self.store();
+        let kept = crate::kept::Kept::of(&store.candidate(id)?, super::now_unix());
+        store.keep(&kept)?;
+        store.forget_candidate(id)?;
+        // What is part of it was kept along with it.
+        if let Some(scan) = store.latest_scan()? {
+            store.forget_decided(&scan.id)?;
+        }
+        Ok(())
+    }
+
+    /// Never bring this up again, or anything else it covers.
+    pub fn ignore(&self, id: &str, scope: super::IgnoreScope) -> Result<()> {
+        use super::IgnoreScope;
+        let _guard = self.begin_operation(Operation::Decide)?;
+        let store = self.store();
+        let candidate = store.candidate(id)?;
+        let now = super::now_unix();
+        match scope {
+            IgnoreScope::Path => store.ignore_path(&candidate.path, now)?,
+            IgnoreScope::App => {
+                let app = candidate
+                    .associated_app
+                    .as_ref()
+                    .unwrap_or(&candidate.display_name);
+                store.ignore_app(app, now)?;
             }
-            if let Ok(updated) = self.store().candidate(id) {
-                refreshed.push(updated);
+            IgnoreScope::Category => store.ignore_category(candidate.category, now)?,
+            IgnoreScope::Origin => {
+                let folder = candidate
+                    .details
+                    .origin
+                    .as_ref()
+                    .and_then(|o| o.path.as_ref());
+                store.ignore_path(folder.unwrap_or(&candidate.path), now)?;
             }
         }
-        Ok(refreshed)
+        store.forget_candidate(id)?;
+        // Whatever else it covers goes too, or a sweep a moment later would
+        // still move it.
+        if let Some(scan) = store.latest_scan()? {
+            store.forget_decided(&scan.id)?;
+        }
+        Ok(())
+    }
+
+    /// Everything the last scan turned up and is still there, the way it is
+    /// shown.
+    pub fn findings(&self) -> Result<super::Findings> {
+        let store = self.store();
+        let Some(scan) = store.latest_scan()? else {
+            return Ok(super::Findings {
+                scan_id: None,
+                finished_unix: None,
+                results: Default::default(),
+                files_seen: 0,
+                hiccups: Default::default(),
+                incomplete: Vec::new(),
+                has_rummaged: false,
+                kind: ScanKind::Full,
+                cancelled: false,
+            });
+        };
+        let candidates = store.candidates_for_scan(&scan.id)?;
+        let mut incomplete = scan.incomplete;
+        if candidates.len() < store.findings_kept(&scan.id)? {
+            incomplete
+                .push("Some of what was found could not be read back, so this is not all".into());
+        }
+        Ok(super::Findings {
+            results: crate::results::arrange(candidates, &self.platform().home_dir()),
+            scan_id: Some(scan.id),
+            finished_unix: scan.finished_unix,
+            files_seen: scan.files_seen,
+            hiccups: scan.hiccups,
+            incomplete,
+            has_rummaged: true,
+            kind: scan.kind,
+            cancelled: scan.cancelled,
+        })
     }
 
     /// The id of the most recent completed scan, if there is one.
@@ -1008,43 +1040,19 @@ impl AppState {
             .map(|scan| scan.id)
     }
 
-    /// Quarantine every member of a group finding except the one to keep.
-    /// The Tauri command is a thin wrapper over this.
-    pub fn quarantine_group(
-        &self,
-        id: &str,
-        keep: super::KeepChoice,
-        acknowledged: &[CautionKind],
-    ) -> Result<super::GroupOutcome> {
-        super::run_group_action(self, id, keep, acknowledged)
-    }
-
-    /// Quarantine every confident finding in one pile. The Tauri command is a
-    /// thin wrapper over this.
-    pub fn quarantine_confident(
-        &self,
-        category: crate::model::Category,
-    ) -> Result<super::BulkOutcome> {
-        super::run_bulk_quarantine(self, Some(category))
-    }
-
-    /// Quarantine every confident finding on the floor, across all piles.
-    pub fn quarantine_all_confident(&self) -> Result<super::BulkOutcome> {
-        super::run_bulk_quarantine(self, None)
-    }
-
-    /// Quarantine a hand-picked selection of findings.
-    pub fn quarantine_many(
+    /// Remove these for good, out of everything the Drawer holds.
+    pub fn remove_permanently(
         &self,
         ids: &[String],
-        acknowledged: &[CautionKind],
-    ) -> Result<super::BulkOutcome> {
-        super::run_quarantine_many(self, ids, acknowledged)
-    }
-
-    /// Empty the drawer. The Tauri command is a thin wrapper over this.
-    pub fn empty_drawer(&self) -> Result<crate::quarantine::PurgeOutcome> {
-        self.quarantine()?.purge_all(crate::commands::now_unix())
+        told: &dyn Fn(super::RemovalProgress),
+    ) -> Result<crate::quarantine::PurgeOutcome> {
+        let mut records = self.store().held_quarantine()?;
+        records.retain(|record| ids.contains(&record.id));
+        let total = records.len();
+        self.quarantine()?
+            .purge_these(records, super::now_unix(), &|done, bytes| {
+                told(super::RemovalProgress { done, total, bytes })
+            })
     }
 
     pub fn space_overview(&self) -> Result<SpaceOverview> {
@@ -1058,16 +1066,11 @@ impl AppState {
     }
 
     /// Classify everything, change nothing.
-    pub fn dry_run(&self, request: super::RummageRequest) -> Result<super::DryRunReport> {
+    pub fn dry_run(&self) -> Result<super::DryRunReport> {
         let settings = self.store().settings()?;
-        let options = scanning::roots::resolve(
-            self.platform().as_ref(),
-            &settings,
-            request.roots,
-            request.include_developer_debris,
-        );
-        for root in options.all_roots() {
-            super::check_scan_root(&root, &self.protected_paths())?;
+        let options = scanning::roots::resolve(self.platform().as_ref(), &settings);
+        if options.all_roots().is_empty() {
+            return Err(options.nowhere_to_look());
         }
 
         let ctx = ScanContext::new(
@@ -1145,15 +1148,31 @@ impl AppState {
             .settings()
             .map(|s| s.dependency_caches.locations)
             .unwrap_or_default();
-        crate::dependency_cache::protect_managed(
-            &mut protected,
-            &crate::dependency_cache::locations(&self.platform().home_dir(), &extra),
-        );
+        crate::dependency_cache::protect_managed(&mut protected, &extra);
         protected
     }
 
     pub fn base_protected_paths(&self) -> ProtectedPaths {
         let mut protected = ProtectedPaths::for_home(self.platform().home_dir());
+        let reach = self.lock_reach();
+        for folder in reach.roots.iter().chain(&reach.build_folders) {
+            protected.approve(folder);
+        }
+        // Going through the launchers' records takes a moment, so only when
+        // something was found in a library among the installed applications.
+        let platform = self.platform();
+        if reach
+            .build_folders
+            .iter()
+            .any(|f| protected.is_protected(f))
+        {
+            for library in platform.game_libraries() {
+                for folder in library.folders() {
+                    protected.open_library(&folder);
+                }
+            }
+        }
+        drop(reach);
         crate::platform::protect_own_files(&mut protected, self.inner.platform.as_ref());
         protected
     }
@@ -1162,11 +1181,8 @@ impl AppState {
         self.inner.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn lock_roots(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
-        self.inner
-            .allowed_roots
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+    fn lock_reach(&self) -> std::sync::MutexGuard<'_, Reach> {
+        self.inner.reach.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

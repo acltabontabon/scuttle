@@ -49,7 +49,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.8.2'
+          node-version: '26.15.1'
 
       # Stopping here costs nothing; stopping after three builds costs half an
       # hour. The public key has to be a real one and the private key has to
@@ -136,7 +136,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.8.2'
+          node-version: '26.15.1'
 
       - uses: actions/download-artifact@v8
         with:

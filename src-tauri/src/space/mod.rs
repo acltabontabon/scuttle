@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{human_bytes, Category, RecommendedAction};
+use crate::model::{human_bytes, Category};
 use crate::platform::PlatformService;
 use crate::safety::ProtectedPaths;
 use crate::scanning::walk;
@@ -61,14 +61,50 @@ pub struct SpaceOverview {
 
 /// Read total and free bytes for the volume holding `path`.
 pub fn volume_usage(path: &std::path::Path) -> Option<(u64, u64)> {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
+    #[cfg(target_os = "macos")]
+    {
+        let (mount, total, free) = mounted_at(path)?;
+        // The list has the figures Finder shows, which count what the system
+        // would clear by itself. It leaves out volumes Finder does not show.
+        let mount = match mount.to_str() {
+            Some("/System/Volumes/Data") => PathBuf::from("/"),
+            _ => mount,
+        };
+        Some(
+            disks
+                .iter()
+                .find(|disk| disk.mount_point() == mount)
+                .map_or((total, free), |d| (d.total_space(), d.available_space())),
+        )
+    }
     // The mount point with the longest matching prefix is the right volume.
+    #[cfg(not(target_os = "macos"))]
     disks
-        .list()
         .iter()
         .filter(|disk| path.starts_with(disk.mount_point()))
         .max_by_key(|disk| disk.mount_point().as_os_str().len())
         .map(|disk| (disk.total_space(), disk.available_space()))
+}
+
+/// Where the volume holding `path` is mounted, its size and its free space.
+#[cfg(target_os = "macos")]
+fn mounted_at(path: &std::path::Path) -> Option<(PathBuf, u64, u64)> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a zeroed struct is valid, and the call fills it.
+    let mut found: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut found) } != 0 {
+        return None;
+    }
+    let name = found.f_mntonname.iter().take_while(|c| **c != 0);
+    let name: Vec<u8> = name.map(|c| *c as u8).collect();
+    let block = u64::from(found.f_bsize);
+    Some((
+        PathBuf::from(std::ffi::OsString::from_vec(name)),
+        found.f_blocks.saturating_mul(block),
+        found.f_bavail.saturating_mul(block),
+    ))
 }
 
 /// Areas worth naming, resolved for this machine.
@@ -166,27 +202,21 @@ fn overview_with_budget(
         // machine (or one whose findings were all handled) says it was never
         // scanned.
         has_findings = true;
-        for category in Category::ALL {
-            let matching: Vec<_> = candidates
-                .iter()
-                .filter(|c| c.category == category)
-                .collect();
-            if matching.is_empty() {
-                continue;
-            }
-            worth_checking.push(CategoryTally {
-                category,
-                label: category.title().to_string(),
-                bytes: matching.iter().map(|c| c.size).sum(),
-                count: matching.len() as u64,
-            });
-        }
-        worth_checking.sort_by_key(|t| std::cmp::Reverse(t.bytes));
-        reclaimable_estimate = candidates
+        let results = crate::results::arrange(candidates, &home);
+        reclaimable_estimate = results.totals.potential();
+        worth_checking = results
+            .categories
             .iter()
-            .filter(|c| c.recommended_action != RecommendedAction::InspectOnly)
-            .map(|c| c.size)
-            .sum();
+            .map(|summary| CategoryTally {
+                category: summary.category,
+                label: summary.title.to_string(),
+                bytes: summary.totals.figure(),
+                count: summary.totals.recommended.count
+                    + summary.totals.review.count
+                    + summary.totals.noticed.count,
+            })
+            .filter(|tally| tally.count > 0)
+            .collect();
     }
 
     let volume_used = volume_total.saturating_sub(volume_free);
@@ -263,6 +293,9 @@ mod tests {
             group: vec![],
             fingerprint: StateFingerprint::default(),
             assessment: Default::default(),
+            details: Default::default(),
+            within: None,
+            kept_inside: Vec::new(),
         }
     }
 
@@ -291,6 +324,7 @@ mod tests {
                     finish_ms: 0,
                     cancelled: false,
                     hiccups: Default::default(),
+                    incomplete: Vec::new(),
                 },
                 1,
             )
@@ -386,6 +420,12 @@ mod tests {
             ),
             candidate(
                 "b",
+                Category::Installers,
+                80,
+                RecommendedAction::InspectOnly,
+            ),
+            candidate(
+                "c",
                 Category::HeavyStrays,
                 9000,
                 RecommendedAction::InspectOnly,
@@ -398,11 +438,20 @@ mod tests {
             overview.reclaimable_estimate, 500,
             "a large file Scuttle refuses to recommend is not a saving"
         );
-        // ...but it is still shown, because it is worth knowing about.
-        assert!(overview
+        // ...but it is still shown, because it is worth knowing about. The
+        // figures are the ones on the findings screen.
+        let shown: Vec<_> = overview
             .worth_checking
             .iter()
-            .any(|t| t.category == Category::HeavyStrays));
+            .map(|t| (t.category, t.bytes, t.count))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Category::Installers, 500, 2),
+                (Category::HeavyStrays, 9000, 1)
+            ]
+        );
     }
 
     #[test]

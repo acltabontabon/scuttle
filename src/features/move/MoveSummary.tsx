@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useStore } from '@/app/store'
+import { bytes } from '@/lib/format'
 import type { FindingResult, MoveSnapshot } from '@/lib/types'
 import { adviceFor, describeReport, diagnostics, issueLine, technicalLine } from './phrasing'
 import { isTerminal, trackFor } from './progress'
@@ -17,8 +18,17 @@ import styles from './Move.module.css'
  * dismissed or the next move starts.
  */
 export function MoveSummary() {
-  const { move, moving, cancelMove, dismissMove, retryMove, reviewAgain, setMoveDetailsOpen, go } =
-    useStore()
+  const {
+    move,
+    moving,
+    cancelMove,
+    dismissMove,
+    retryMove,
+    reviewAgain,
+    setMoveDetailsOpen,
+    go,
+    askRemoval,
+  } = useStore()
   const panel = useRef<HTMLDivElement>(null)
   const [copied, setCopied] = useState(false)
   const snapshot = move.snapshot
@@ -51,7 +61,7 @@ export function MoveSummary() {
       ref={panel}
       className={styles.panel}
       role="dialog"
-      aria-label="Moving into the drawer, details"
+      aria-label="Moving to the Drawer, details"
       tabIndex={-1}
     >
       {moving || !isTerminal(snapshot.phase) ? (
@@ -75,6 +85,10 @@ export function MoveSummary() {
             setMoveDetailsOpen(false)
             go({ name: 'drawer' })
           }}
+          onRemove={(ids) => {
+            setMoveDetailsOpen(false)
+            void askRemoval(ids)
+          }}
           onDismiss={() => void dismissMove()}
         />
       ) : null}
@@ -94,7 +108,8 @@ function Running({ snapshot, onCancel }: { snapshot: MoveSnapshot; onCancel: () 
         <Count label="Failed" value={snapshot.failed} />
       </dl>
       <p className={styles.footnote}>
-        Nothing is deleted. Everything that moves is kept in the drawer until you empty it.
+        Nothing is deleted. Everything that moves is kept in the Drawer until you remove it for
+        good.
       </p>
       {snapshot.phase !== 'finalizing' && (
         <div className={styles.panelActions}>
@@ -123,6 +138,7 @@ function Finished({
   onRetry,
   onReview,
   onDrawer,
+  onRemove,
   onDismiss,
 }: {
   snapshot: MoveSnapshot
@@ -131,11 +147,13 @@ function Finished({
   onRetry: () => void
   onReview: (ids: string[]) => void
   onDrawer: () => void
+  onRemove: (ids: string[]) => void
   onDismiss: () => void
 }) {
   const report = snapshot.report!
   const outcome = describeReport(report)
   const worth = report.findings.filter((f) => f.issues.length > 0 || f.refusal || f.status !== 'moved')
+  const held = report.findings.flatMap((f) => (f.record_id ? [f.record_id] : []))
 
   return (
     <>
@@ -143,16 +161,17 @@ function Finished({
 
       {worth.length > 0 && (
         <ul className={styles.findings}>
-          {worth.map((finding) => (
-            <FindingRow key={finding.finding_id + finding.display_name} finding={finding} />
+          {worth.map((finding, i) => (
+            // Several copies of one file are several rows of one finding.
+            <FindingRow key={`${finding.finding_id}-${i}`} finding={finding} />
           ))}
         </ul>
       )}
 
       {report.moved_files > 0 && (
         <p className={styles.footnote}>
-          Moved is not freed: everything that moved is in the drawer, and no space comes back until
-          you empty it.
+          Moved is not freed: {bytes(report.moved_bytes)} is in the Drawer, and that space comes back
+          when you remove it for good.
         </p>
       )}
 
@@ -167,9 +186,14 @@ function Finished({
             Review again
           </button>
         )}
+        {held.length > 0 && (
+          <button className={styles.textButton} onClick={() => onRemove(held)}>
+            Get the space back…
+          </button>
+        )}
         {report.moved_files > 0 && (
           <button className={styles.textButton} onClick={onDrawer}>
-            Open the drawer
+            Open the Drawer
           </button>
         )}
         <button className={styles.textButton} onClick={onCopy}>

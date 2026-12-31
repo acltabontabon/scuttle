@@ -10,13 +10,94 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use scuttle_core::commands::{AppState, MoveRequest};
+use scuttle_core::model::{Category, CleanupCandidate};
 use scuttle_core::platform::games::{GameInstall, GameLibrary, LibraryKind};
 use scuttle_core::platform::testing::FixedPlatform;
 use scuttle_core::platform::PlatformService;
-use scuttle_core::safety::ProtectedPaths;
+use scuttle_core::quarantine::{contents::Unobserved, transfer::Ctl};
+use scuttle_core::safety::assess::CautionKind;
+use scuttle_core::safety::{Bidding, ProtectedPaths};
 use scuttle_core::scanning::{IgnoreSet, ScanContext, ScanOptions};
+use scuttle_core::storage::QuarantineRecord;
 
 pub const MB: u64 = 1024 * 1024;
+
+/// What a move came to, in the terms most tests ask about.
+#[derive(Debug)]
+pub struct Moved {
+    pub held: Vec<QuarantineRecord>,
+    pub refused: Vec<Refused>,
+}
+
+#[derive(Debug)]
+pub struct Refused {
+    pub display_name: String,
+    pub code: String,
+    pub reason: String,
+}
+
+/// Ask for a move the way the interface does, and wait for it.
+pub fn moved(state: &AppState, request: MoveRequest) -> Moved {
+    let report = state.move_and_wait(request).expect("the move ran");
+    let mut out = Moved {
+        held: Vec::new(),
+        refused: Vec::new(),
+    };
+    for finding in report.findings {
+        if let Some(id) = &finding.record_id {
+            out.held
+                .push(state.store().quarantine_record(id).expect("its record"));
+        } else if let Some(refusal) = finding.refusal {
+            if refusal.code != "included" {
+                out.refused.push(Refused {
+                    display_name: finding.display_name,
+                    code: refusal.code,
+                    reason: refusal.message,
+                });
+            }
+        } else {
+            let issue = finding.issues.first();
+            out.refused.push(Refused {
+                display_name: finding.display_name,
+                code: issue.map_or("nothing".into(), |i| i.kind.slug().to_string()),
+                reason: format!("{issue:?}"),
+            });
+        }
+    }
+    out
+}
+
+/// Everything Scuttle suggests, in one pile or all of them.
+pub fn sweep(category: Option<Category>) -> MoveRequest {
+    MoveRequest::Confident { category }
+}
+
+/// A selection somebody made, with every caution accepted.
+pub fn chosen(ids: &[String]) -> MoveRequest {
+    MoveRequest::Selection {
+        ids: ids.to_vec(),
+        retry: false,
+        acknowledged: CautionKind::ALL.to_vec(),
+    }
+}
+
+/// Take a finding straight to the gate, as something that kept an old one
+/// around might, whether or not it is still listed.
+pub fn at_the_gate(
+    state: &AppState,
+    candidate: &CleanupCandidate,
+) -> scuttle_core::Result<QuarantineRecord> {
+    let scope = state.action_scope();
+    let ctx = scope.ctx(Bidding::User, &CautionKind::ALL);
+    let now = scuttle_core::clock::now_unix();
+    let quarantine = state.quarantine()?;
+    if candidate.target_kind == scuttle_core::model::TargetKind::Set {
+        let done = quarantine.hold_parts(candidate, &ctx, now, &Ctl::none(), &Unobserved)?;
+        return Ok(done.record.expect("pieces moved"));
+    }
+    quarantine.hold(candidate, &ctx, now)
+}
 
 /// A fake home directory and the platform that describes it.
 pub struct World {
@@ -114,6 +195,12 @@ impl World {
     }
 }
 
+/// Long enough for the next change to carry a later date: some systems move
+/// their clock for files only every 16 milliseconds.
+pub fn a_moment() {
+    std::thread::sleep(std::time::Duration::from_millis(40));
+}
+
 /// Backdate a file so age-based evidence has something to work with.
 pub fn age(path: &Path, days: i64) {
     let when = std::time::SystemTime::now()
@@ -152,55 +239,88 @@ pub fn healthy_system() -> World {
 /// A game that was uninstalled, with a shader cache left behind — and, next to
 /// it, one that still has save data in it.
 pub fn abandoned_game() -> World {
+    abandoned_game_in("Steam")
+}
+
+/// The same with Steam installed in this folder.
+pub fn abandoned_game_in(steam: &str) -> World {
     let mut world = World::new();
-    let common = world.path("Steam/steamapps/common");
+    let games = format!("{steam}/steamapps/common");
+    let common = world.path(&games);
     std::fs::create_dir_all(&common).expect("mkdir");
 
-    world.file("Steam/steamapps/common/Hades/game.pak", 20, 30 * MB);
+    world.file(&format!("{games}/Hades/game.pak"), 20, 30 * MB);
 
     // A real shader cache is hundreds of small blobs, not one big file; the
     // "is this generated content" rule counts files, so the fixture has to be
     // shaped like the thing it stands in for.
     for n in 0..8 {
         world.file(
-            &format!("Steam/steamapps/common/Cyberpunk 2077/shadercache/{n}.bin"),
+            &format!("{games}/Cyberpunk 2077/shadercache/{n}.bin"),
             300,
             5 * MB,
         );
     }
-    world.file(
-        "Steam/steamapps/common/Cyberpunk 2077/logs/run.log",
-        300,
-        MB,
-    );
+    world.file(&format!("{games}/Cyberpunk 2077/logs/run.log"), 300, MB);
 
     for n in 0..6 {
-        world.file(
-            &format!("Steam/steamapps/common/Old RPG/shadercache/{n}.bin"),
-            400,
-            5 * MB,
-        );
+        world.file(&format!("{games}/Old RPG/shadercache/{n}.bin"), 400, 5 * MB);
     }
-    world.file(
-        "Steam/steamapps/common/Old RPG/saves/slot1.sav",
-        400,
-        64 * 1024,
-    );
+    world.file(&format!("{games}/Old RPG/saves/slot1.sav"), 400, 64 * 1024);
 
     // A live machine always has *some* process list. An empty one means
     // "could not tell", which detectors must handle differently.
     world.platform = world.platform.clone().with_process("finder");
     world.platform = world.platform.clone().with_library(GameLibrary {
         kind: LibraryKind::Steam,
-        root: world.path("Steam"),
+        root: world.path(steam),
         install_roots: vec![common],
-        generated_roots: vec![],
         installed: vec![GameInstall {
             name: "Hades".into(),
             id: "1145360".into(),
-            install_dir: Some(world.path("Steam/steamapps/common/Hades")),
+            install_dir: Some(world.path(&format!("{games}/Hades"))),
+            unfinished: false,
         }],
+        gaps: vec![],
     });
+    world
+}
+
+/// Two applications that are gone. One left caches; the other left somebody's
+/// saved progress among them.
+pub fn removed_applications() -> World {
+    let mut world = World::new();
+    let data = "Library/Application Support";
+    for n in 0..8 {
+        world.file(
+            &format!("{data}/com.oldstudio.viewer/shadercache/{n}.bin"),
+            300,
+            5 * MB,
+        );
+    }
+    world.file(
+        &format!("{data}/com.oldstudio.viewer/logs/run.log"),
+        300,
+        MB,
+    );
+    for n in 0..6 {
+        world.file(
+            &format!("{data}/com.oldstudio.rpg/shadercache/{n}.bin"),
+            400,
+            5 * MB,
+        );
+    }
+    world.file(
+        &format!("{data}/com.oldstudio.rpg/saves/slot1.sav"),
+        400,
+        64 * 1024,
+    );
+    // Without any application at all, Scuttle would rightly doubt the list.
+    world.platform = world
+        .platform
+        .clone()
+        .with_app("Calculator", Some("org.example.calculator"))
+        .with_process("finder");
     world
 }
 
@@ -257,15 +377,47 @@ pub fn dangerous_paths() -> World {
 /// A real project with a stale build directory, and a photographer's folder
 /// that merely happens to be called `build`.
 pub fn developer_project() -> World {
-    let world = World::new();
-    world.file("code/thing/Cargo.toml", 400, 512);
-    world.file("code/thing/src/main.rs", 400, 2048);
-    world.file("code/thing/target/debug/binary", 400, 200 * MB);
+    let mut world = World::new();
+    // Any computer runs something; an empty list means nobody could tell.
+    world.platform = world.platform.clone().with_process("finder");
+    let text = |path: &str, contents: &str| world.write(path, 400, contents.into());
+    text(
+        "code/thing/Cargo.toml",
+        "[package]\nname = \"thing\"\nversion = \"0.1.0\"\n",
+    );
+    text("code/thing/src/main.rs", "fn main() {}\n");
+    // What Cargo leaves in every target folder, and in every profile.
+    text(
+        "code/thing/target/CACHEDIR.TAG",
+        "Signature: 8a477f597d28d172789f06886806bc55\n\
+         # This file is a cache directory tag created by cargo.\n",
+    );
+    text("code/thing/target/.rustc_info.json", "{}");
+    text("code/thing/target/debug/.cargo-lock", "");
+    text(
+        "code/thing/target/debug/.fingerprint/thing-1a/dep-bin-thing",
+        "x",
+    );
+    world.file(
+        "code/thing/target/debug/deps/libserde-2b.rlib",
+        400,
+        20 * MB,
+    );
+    world.file(
+        "code/thing/target/debug/incremental/thing-3c/s-x/query-cache.bin",
+        400,
+        20 * MB,
+    );
+    world.file("code/thing/target/debug/thing", 400, 10 * MB);
+    text(
+        "code/thing/target/debug/thing.d",
+        "target/debug/thing: src/main.rs\n",
+    );
 
-    world.file("code/live/package.json", 1, 512);
-    world.file("code/live/node_modules/dep/index.js", 1, 150 * MB);
+    world.write("code/live/package.json", 1, b"{\"name\":\"live\"}".to_vec());
+    world.file("code/live/node_modules/dep/index.js", 1, 20 * MB);
 
-    world.file("Photos/build/shoot-001.raw", 400, 200 * MB);
+    world.file("Photos/build/shoot-001.raw", 400, 20 * MB);
     world
 }
 

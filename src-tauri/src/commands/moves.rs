@@ -14,6 +14,9 @@
 //!   older than what it has already seen cannot be misled by a delayed or
 //!   reordered event, and one that missed events can ask for the current
 //!   snapshot and pick up from there.
+//! * This is the only way anything gets into the Drawer. A single click, a
+//!   selection, a group and a sweep are all a [`MoveRequest`], and every
+//!   finding in one passes the same gate.
 //! * Progress is **counts, never lists**: a run over a hundred thousand files
 //!   is a handful of small numbers, emitted at most every 100 ms.
 //! * A snapshot is `completed`, `partial`, `failed` or `cancelled` only once the
@@ -27,9 +30,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
+use super::events;
 use super::state::{AppState, Operation};
-use super::{derive_member, events, KeepChoice};
-use crate::model::{Category, CleanupCandidate, TargetKind};
+use crate::evidence::EvidenceKind;
+use crate::model::{Category, CleanupCandidate, GroupMember, TargetKind};
 use crate::quarantine::contents::MoveObserver;
 use crate::quarantine::transfer::{Ctl, FailureKind, IssueGroup, IssueLog, Tally};
 use crate::safety::assess::{CautionKind, Eligibility};
@@ -89,6 +93,16 @@ pub enum MoveRequest {
         #[serde(default)]
         acknowledged: Vec<CautionKind>,
     },
+}
+
+/// Which member of a group to hold on to.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepChoice {
+    Newest,
+    Oldest,
+    /// The one marked as the keeper when the group was found.
+    Suggested,
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +200,8 @@ pub struct Refusal {
 pub enum Unit {
     /// The files of a shared folder, moved one at a time.
     Files,
+    /// Pieces of a folder that itself stays: files, and folders that go whole.
+    Pieces,
     /// A single file or a whole folder, moved as one thing.
     Item,
 }
@@ -194,6 +210,8 @@ impl Unit {
     fn of(candidate: &CleanupCandidate) -> Unit {
         if candidate.is_shared_contents() {
             Unit::Files
+        } else if candidate.target_kind == TargetKind::Set {
+            Unit::Pieces
         } else {
             Unit::Item
         }
@@ -246,6 +264,13 @@ impl MoveReport {
 /// them.
 pub trait MoveSink: Send + Sync {
     fn emit(&self, snapshot: &MoveSnapshot);
+}
+
+/// Nobody is listening.
+struct Silent;
+
+impl MoveSink for Silent {
+    fn emit(&self, _snapshot: &MoveSnapshot) {}
 }
 
 struct TauriSink(tauri::AppHandle);
@@ -344,6 +369,15 @@ impl AppState {
         sink: Arc<dyn MoveSink>,
     ) -> Result<(u64, std::thread::JoinHandle<()>)> {
         self.spawn_with(sink, move |state, job| execute(state, job, request))
+    }
+
+    /// [`AppState::spawn_move`], waited for.
+    pub fn move_and_wait(&self, request: MoveRequest) -> Result<MoveReport> {
+        let (_, worker) = self.spawn_move(request, Arc::new(Silent))?;
+        let _ = worker.join();
+        let report = self.move_status().and_then(|last| last.report);
+        self.dismiss_move();
+        report.ok_or_else(|| ScuttleError::Internal("the move left no report".into()))
     }
 
     /// The machinery of [`AppState::spawn_move`] around any piece of work that
@@ -492,12 +526,192 @@ struct Work {
     acknowledged: Vec<CautionKind>,
 }
 
+#[derive(Clone, Copy)]
 enum Planned {
     Contents,
+    Parts,
     Whole,
 }
 
-fn refusal_of(error: &ScuttleError) -> Refusal {
+/// Which members of a group finding will move, and which one is kept.
+struct GroupPlan {
+    /// One entry per member that is not the keeper.
+    members: Vec<CleanupCandidate>,
+    kept: String,
+}
+
+/// Resolve a group action's *policy* — which copy survives — from the group
+/// data the scan recorded.
+fn plan_group(candidate: &CleanupCandidate, keep: KeepChoice) -> Result<GroupPlan> {
+    if candidate.group.len() < 2 {
+        return Err(ScuttleError::Refused(
+            "That finding is a single thing, not a group.".into(),
+        ));
+    }
+    // A group action is a person's choice about their own copies, so it is
+    // held to what a person may choose — not to what Scuttle would sweep.
+    // Cautions are checked per member at the gate.
+    match candidate.assessment.eligibility {
+        crate::safety::assess::Eligibility::Blocked => {
+            return Err(ScuttleError::Refused(
+                "Scuttle will not act on this at all.".into(),
+            ))
+        }
+        crate::safety::assess::Eligibility::ExplicitOnly => {
+            return Err(ScuttleError::Refused(
+                "These belong to an application. Scuttle only moves application files one \
+                 at a time, when you choose them."
+                    .into(),
+            ))
+        }
+        _ => {}
+    }
+
+    // Members with no timestamp sort last, so they are never silently chosen
+    // as the survivor.
+    let keeper = match keep {
+        KeepChoice::Newest => candidate
+            .group
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, m)| m.modified_unix.unwrap_or(i64::MIN)),
+        KeepChoice::Oldest => candidate
+            .group
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, m)| m.modified_unix.unwrap_or(i64::MAX)),
+        KeepChoice::Suggested => candidate
+            .group
+            .iter()
+            .enumerate()
+            .find(|(_, m)| m.suggested_keep),
+    };
+    let (keeper_index, keeper_member) =
+        keeper.ok_or_else(|| ScuttleError::not_found("Anything to keep"))?;
+    let kept = display_of(&keeper_member.path);
+    if !still_there(keeper_member) {
+        return Err(ScuttleError::Stale(format!(
+            "{kept}, the one that was going to stay, has changed or gone since Scuttle looked. \
+             Look again."
+        )));
+    }
+
+    let members = (0..candidate.group.len())
+        .filter(|index| *index != keeper_index)
+        .map(|index| derive_member(candidate, index))
+        .collect::<Result<_>>()?;
+    Ok(GroupPlan { members, kept })
+}
+
+/// What moving a finding means: for several copies of one thing, all of them
+/// but the one to keep, which is also what its size adds up to.
+fn meant_by(candidate: &CleanupCandidate) -> Result<Vec<CleanupCandidate>> {
+    if needs_newer(candidate) && !candidate.details.newer.as_deref().is_some_and(still_there) {
+        return Err(ScuttleError::Stale(
+            "The newer copy of this has changed or gone since Scuttle looked, so this may be the \
+             last one. Look again."
+                .into(),
+        ));
+    }
+    if candidate.group.len() < 2 {
+        return Ok(vec![candidate.clone()]);
+    }
+    plan_group(candidate, KeepChoice::Suggested).map(|plan| plan.members)
+}
+
+/// Is a newer copy all that makes this one unnecessary? What it installs being
+/// here would be reason enough.
+pub(super) fn needs_newer(candidate: &CleanupCandidate) -> bool {
+    let says = |what: fn(&EvidenceKind) -> bool| candidate.evidence.iter().any(|e| what(&e.kind));
+    says(|k| matches!(k, EvidenceKind::NewerInstallerPresent { .. }))
+        && !says(|k| matches!(k, EvidenceKind::InstalledAppSupersedes { .. }))
+}
+
+/// Is this copy what it was when the group was put together? The others only
+/// go because it stays.
+pub(super) fn still_there(copy: &GroupMember) -> bool {
+    crate::safety::observe(&copy.path).is_ok_and(|now| {
+        !now.is_dir && now.size == copy.size && now.modified_unix == copy.modified_unix
+    })
+}
+
+/// One copy that somebody picked. It is only listed because there are others,
+/// so another one has to be there still.
+fn pick_copy(candidate: &CleanupCandidate, index: usize) -> Result<CleanupCandidate> {
+    let mut others = candidate.group.iter().enumerate();
+    if !others.any(|(other, copy)| other != index && still_there(copy)) {
+        return Err(ScuttleError::Stale(
+            "The others have changed or gone since Scuttle looked, so this may be the last one. \
+             Look again."
+                .into(),
+        ));
+    }
+    derive_member(candidate, index)
+}
+
+/// A candidate pointing at one member of a group.
+///
+/// It carries the group's evidence and verdict but the member's own path and
+/// scan-time state, so the staleness check still means something for the file
+/// actually being moved.
+fn derive_member(candidate: &CleanupCandidate, index: usize) -> Result<CleanupCandidate> {
+    let member = candidate
+        .group
+        .get(index)
+        .ok_or_else(|| ScuttleError::not_found("That copy"))?;
+
+    let mut derived = candidate.clone();
+    derived.path = member.path.clone();
+    derived.display_name = display_of(&member.path);
+    derived.size = member.size;
+    derived.target_kind = crate::model::TargetKind::File;
+    derived.group = Vec::new();
+    derived.fingerprint = crate::model::StateFingerprint {
+        size: member.size,
+        modified_unix: member.modified_unix,
+        ..Default::default()
+    };
+    Ok(derived)
+}
+
+fn display_of(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// What of an earlier move in the same request takes a finding along.
+///
+/// The folders and pieces that go whole, with the name of the finding each
+/// belongs to. Something entirely inside them is handled with them, once.
+#[derive(Default)]
+struct Taken(Vec<(std::path::PathBuf, String)>);
+
+impl Taken {
+    fn with(&self, candidate: &CleanupCandidate) -> Option<&str> {
+        let paths = candidate.moving_paths();
+        let mut names = paths.iter().map(|path| {
+            self.0
+                .iter()
+                .find(|(whole, _)| crate::safety::paths::is_within(path, whole))
+                .map(|(_, name)| name.as_str())
+        });
+        let first = names.next()??;
+        names.all(|name| name.is_some()).then_some(first)
+    }
+
+    fn add(&mut self, candidate: &CleanupCandidate) {
+        if candidate.is_shared_contents() {
+            // Only the files that were reviewed go; anything else stays.
+            return;
+        }
+        for path in candidate.moving_paths() {
+            self.0.push((path, candidate.display_name.clone()));
+        }
+    }
+}
+
+pub(super) fn refusal_of(error: &ScuttleError) -> Refusal {
     Refusal {
         code: error.code().to_string(),
         message: error.to_string(),
@@ -549,7 +763,8 @@ fn result_for_error(
         moved_bytes: 0,
         record_id: None,
         needs_refresh: matches!(error, ScuttleError::Stale(_)),
-        retryable: issues.groups().iter().any(|g| g.kind.is_retryable()),
+        retryable: matches!(error, ScuttleError::InUse(_))
+            || issues.groups().iter().any(|g| g.kind.is_retryable()),
         issues: issues.into_groups(),
         refusal,
     }
@@ -563,6 +778,21 @@ fn resolve(
     kept: &mut Option<String>,
 ) -> Vec<Work> {
     let mut work = Vec::new();
+    let mut add = |id: &str, found: Result<CleanupCandidate>, bidding, retry, accepted: &[_]| {
+        let candidate = match found {
+            Ok(candidate) => candidate,
+            Err(error) => return results.push(result_for_error(None, id, &error)),
+        };
+        match meant_by(&candidate) {
+            Ok(meant) => work.extend(meant.into_iter().map(|candidate| Work {
+                candidate,
+                bidding,
+                retry,
+                acknowledged: accepted.to_vec(),
+            })),
+            Err(error) => results.push(result_for_error(Some(&candidate), id, &error)),
+        }
+    };
     match request {
         MoveRequest::Selection {
             ids,
@@ -577,29 +807,17 @@ fn resolve(
                 }
             }
             for id in unique {
-                match state.store().candidate(&id) {
-                    // Someone picked this exact item with its cautions in front
-                    // of them, so Scuttle's own "not suggested" verdict stops
-                    // binding. Every other check still applies.
-                    Ok(candidate) => work.push(Work {
-                        candidate,
-                        bidding: Bidding::User,
-                        retry,
-                        acknowledged: acknowledged.clone(),
-                    }),
-                    Err(error) => results.push(result_for_error(None, &id, &error)),
-                }
+                // Someone picked this exact item with its cautions in front of
+                // them, so Scuttle's own "not suggested" verdict stops binding.
+                // Every other check still applies.
+                let found = state.store().candidate(&id);
+                add(&id, found, Bidding::User, retry, &acknowledged);
             }
         }
-        MoveRequest::Single { id, acknowledged } => match state.store().candidate(&id) {
-            Ok(candidate) => work.push(Work {
-                candidate,
-                bidding: Bidding::UserSpecific,
-                retry: false,
-                acknowledged,
-            }),
-            Err(error) => results.push(result_for_error(None, &id, &error)),
-        },
+        MoveRequest::Single { id, acknowledged } => {
+            let found = state.store().candidate(&id);
+            add(&id, found, Bidding::UserSpecific, false, &acknowledged);
+        }
         MoveRequest::Confident { category } => {
             let candidates = state
                 .store()
@@ -612,12 +830,8 @@ fn resolve(
                 if category.is_none_or(|wanted| candidate.category == wanted)
                     && candidate.assessment.eligibility == Eligibility::Suggested
                 {
-                    work.push(Work {
-                        candidate,
-                        bidding: Bidding::Scuttle,
-                        retry: false,
-                        acknowledged: Vec::new(),
-                    });
+                    let id = candidate.id.clone();
+                    add(&id, Ok(candidate), Bidding::Scuttle, false, &[]);
                 }
             }
         }
@@ -627,42 +841,19 @@ fn resolve(
             acknowledged,
         } => match state.store().candidate(&id) {
             Err(error) => results.push(result_for_error(None, &id, &error)),
-            Ok(candidate) => match super::plan_group(&candidate, keep) {
+            Ok(candidate) => match plan_group(&candidate, keep) {
                 Err(error) => results.push(result_for_error(Some(&candidate), &id, &error)),
                 Ok(plan) => {
                     *kept = Some(plan.kept);
-                    for member in plan.members {
-                        match member {
-                            // A person chose "keep the newest" for this group,
-                            // so these are their moves — with the group's
-                            // cautions acknowledged, not waived.
-                            Ok(derived) => work.push(Work {
-                                candidate: derived,
-                                bidding: Bidding::User,
-                                retry: false,
-                                acknowledged: acknowledged.clone(),
-                            }),
-                            Err(refusal) => results.push(FindingResult {
-                                finding_id: id.clone(),
-                                display_name: refusal.display_name,
-                                category: Some(candidate.category),
-                                unit: Unit::Item,
-                                status: FindingStatus::Skipped,
-                                moved: 0,
-                                skipped: 1,
-                                failed: 0,
-                                moved_bytes: 0,
-                                record_id: None,
-                                needs_refresh: false,
-                                retryable: false,
-                                issues: Vec::new(),
-                                refusal: Some(Refusal {
-                                    code: refusal.code,
-                                    message: refusal.reason,
-                                }),
-                            }),
-                        }
-                    }
+                    // A person chose "keep the newest" for this group, so
+                    // these are their moves — with the group's cautions
+                    // acknowledged, not waived.
+                    work.extend(plan.members.into_iter().map(|candidate| Work {
+                        candidate,
+                        bidding: Bidding::User,
+                        retry: false,
+                        acknowledged: acknowledged.clone(),
+                    }));
                 }
             },
         },
@@ -672,7 +863,7 @@ fn resolve(
             acknowledged,
         } => match state.store().candidate(&id) {
             Err(error) => results.push(result_for_error(None, &id, &error)),
-            Ok(candidate) => match derive_member(&candidate, member_index) {
+            Ok(candidate) => match pick_copy(&candidate, member_index) {
                 Ok(derived) => work.push(Work {
                     candidate: derived,
                     bidding: Bidding::User,
@@ -683,15 +874,21 @@ fn resolve(
             },
         },
     }
-    // Parents before children, so a folder that moves whole is decided before
-    // anything inside it — see `execute`.
-    work.sort_by_key(|w| w.candidate.path.components().count());
+    // Whatever encloses something else comes before it, so that is decided
+    // first and takes the smaller one along — see `Taken`.
+    work.sort_by_cached_key(|w| {
+        let depths = w.candidate.moving_paths().into_iter();
+        (
+            depths.map(|p| p.components().count()).min(),
+            std::cmp::Reverse(w.candidate.size),
+        )
+    });
     work
 }
 
-/// A finding inside a folder that is already moving as a whole: it goes with
-/// its parent, once, rather than being moved (or failing to be moved) twice.
-fn included_in(candidate: &CleanupCandidate, parent: &CleanupCandidate) -> FindingResult {
+/// A finding inside something that is already moving: it goes along, once,
+/// rather than being moved (or failing to be moved) twice.
+fn included_in(candidate: &CleanupCandidate, parent: &str) -> FindingResult {
     FindingResult {
         finding_id: candidate.id.clone(),
         display_name: candidate.display_name.clone(),
@@ -708,10 +905,7 @@ fn included_in(candidate: &CleanupCandidate, parent: &CleanupCandidate) -> Findi
         issues: Vec::new(),
         refusal: Some(Refusal {
             code: "included".into(),
-            message: format!(
-                "Inside {}, which was chosen to move as a whole, so it is handled with that folder.",
-                parent.display_name
-            ),
+            message: format!("Part of {parent}, so it is handled together with that."),
         }),
     }
 }
@@ -732,30 +926,22 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
     let mut results: Vec<FindingResult> = Vec::new();
     let mut kept = None;
 
-    // ---- checking: what can move, and how much work that is ---------------
+    // ---- checking: how much work it is ------------------------------------
+    // Whether each of these may move is asked when its turn comes, right before
+    // it does. Asking now as well would be measuring everything twice.
     let work = resolve(state, request, &mut results, &mut kept);
     let mut accepted: Vec<(Work, Planned, u64)> = Vec::new();
     for item in work {
-        if job.cancelled() {
-            break;
-        }
-        // Already inside a folder that is moving whole.
-        if let Some((parent, _, _)) = accepted.iter().find(|(p, planned, _)| {
-            matches!(planned, Planned::Whole)
-                && p.candidate.target_kind == TargetKind::Directory
-                && crate::safety::paths::is_strictly_within(&item.candidate.path, &p.candidate.path)
-        }) {
-            results.push(included_in(&item.candidate, &parent.candidate));
-            continue;
-        }
-        job.update(false, |s| s.label = item.candidate.display_name.clone());
         let ctx = scope.ctx(item.bidding, &item.acknowledged);
         let planned = if item.candidate.is_shared_contents() {
             quarantine
                 .plan_contents(&item.candidate, &ctx, item.retry)
                 .map(|plan| (Planned::Contents, plan.files))
+        } else if item.candidate.target_kind == TargetKind::Set {
+            let pieces = item.candidate.details.parts.len().max(1);
+            Ok((Planned::Parts, pieces as u64))
         } else {
-            crate::safety::authorize(&item.candidate, &ctx).map(|_| (Planned::Whole, 1))
+            Ok((Planned::Whole, 1))
         };
         match planned {
             Ok((plan, units)) if units > 0 => accepted.push((item, plan, units)),
@@ -784,6 +970,8 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
         ..Ctl::default()
     };
     let mut done = Tally::default();
+    let mut changed = super::upkeep::Changed::default();
+    let mut taken = Taken::default();
     let mut not_started = 0u64;
     let mut stopped_early = false;
 
@@ -794,20 +982,27 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
             results.push(unstarted(&item.candidate));
             continue;
         }
+        if let Some(parent) = taken.with(&item.candidate) {
+            done.processed += units;
+            results.push(included_in(&item.candidate, parent));
+            continue;
+        }
         job.update(false, |s| s.label = item.candidate.display_name.clone());
-        let ctx = scope.ctx(item.bidding, &item.acknowledged);
+        let ctx = crate::safety::ActionContext {
+            cancel: Some(&job.cancel),
+            ..scope.ctx(item.bidding, &item.acknowledged)
+        };
 
         let result = match planned {
-            Planned::Contents => {
+            Planned::Contents | Planned::Parts => {
                 let observer = JobObserver { job, base: done };
-                match quarantine.hold_contents(
-                    &item.candidate,
-                    &ctx,
-                    now,
-                    item.retry,
-                    &ctl,
-                    &observer,
-                ) {
+                let candidate = &item.candidate;
+                let outcome = if matches!(planned, Planned::Parts) {
+                    quarantine.hold_parts(candidate, &ctx, now, &ctl, &observer)
+                } else {
+                    quarantine.hold_contents(candidate, &ctx, now, item.retry, &ctl, &observer)
+                };
+                match outcome {
                     Ok(outcome) => {
                         done.processed += outcome.tally.processed;
                         done.moved += outcome.tally.moved;
@@ -822,6 +1017,11 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
                                 .saturating_sub(outcome.tally.skipped + outcome.tally.failed);
                         }
                         contents_result(state, &item.candidate, &outcome)
+                    }
+                    Err(error) if is_cancelled(&error) => {
+                        stopped_early = true;
+                        not_started += units;
+                        unstarted(&item.candidate)
                     }
                     Err(error) => {
                         done.processed += units;
@@ -855,7 +1055,7 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
                         refusal: None,
                     }
                 }
-                Err(ScuttleError::Transfer(failure)) if failure.kind == FailureKind::Cancelled => {
+                Err(error) if is_cancelled(&error) => {
                     stopped_early = true;
                     not_started += 1;
                     unstarted(&item.candidate)
@@ -870,6 +1070,12 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
                 }
             },
         };
+        if result.status == FindingStatus::Moved {
+            taken.add(&item.candidate);
+        }
+        if let (1.., Some(record)) = (result.moved, &result.record_id) {
+            changed.went(&item.candidate, record);
+        }
         results.push(result);
         job.update(false, |s| {
             s.processed = done.processed;
@@ -882,13 +1088,15 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
     }
 
     // ---- finalizing -------------------------------------------------------
-    // Each finding's records are settled as it finishes, so this is the last
-    // accounting. It is a real phase only in that nothing is reported as done
-    // until it has happened.
+    // Each finding's records are settled as it finishes. What is left is what
+    // the findings around them say.
     job.update(true, |s| {
         s.phase = MovePhase::Finalizing;
         s.label.clear();
     });
+    if let Err(error) = state.look_around(&changed, &Default::default()) {
+        tracing::warn!(%error, "could not bring the findings around a move up to date");
+    }
 
     let cancelled = job.cancelled() && stopped_early;
     let moved_files: u64 = results.iter().map(|r| r.moved).sum();
@@ -924,6 +1132,10 @@ fn execute(state: &AppState, job: &Job, request: MoveRequest) -> MoveReport {
     }
 }
 
+fn is_cancelled(error: &ScuttleError) -> bool {
+    matches!(error, ScuttleError::Transfer(failure) if failure.kind == FailureKind::Cancelled)
+}
+
 fn unstarted(candidate: &CleanupCandidate) -> FindingResult {
     FindingResult {
         finding_id: candidate.id.clone(),
@@ -943,6 +1155,7 @@ fn unstarted(candidate: &CleanupCandidate) -> FindingResult {
     }
 }
 
+/// How a finding went whose pieces moved one by one.
 fn contents_result(
     state: &AppState,
     candidate: &CleanupCandidate,
@@ -970,7 +1183,7 @@ fn contents_result(
         finding_id: candidate.id.clone(),
         display_name: candidate.display_name.clone(),
         category: Some(candidate.category),
-        unit: Unit::Files,
+        unit: Unit::of(candidate),
         status,
         moved: tally.moved,
         skipped: tally.skipped,
@@ -1010,21 +1223,27 @@ pub enum PlannedShape {
     Folder,
     /// The files Scuttle reviewed inside a shared folder. The folder stays.
     FilesInside,
+    /// Certain files and folders inside this one. The folder itself stays.
+    Pieces,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PlannedItem {
     pub finding_id: String,
     pub display_name: String,
-    /// The exact path that will move. Never a parent or a neighbour of what
-    /// was shown.
+    /// The exact path that will move, or the folder the pieces are in. Never
+    /// a parent or a neighbour of what was shown.
     pub path: std::path::PathBuf,
     pub shape: PlannedShape,
     pub size: u64,
     pub size_is_lower_bound: bool,
-    /// Files and folders a folder move takes with it, counted just now.
-    /// `None` for a single file, or when counting was stopped.
+    /// Files and folders a folder move takes with it, counted just now, or how
+    /// many pieces go. `None` for a single file, or when counting was stopped.
     pub contains: Option<u64>,
+    /// A few of the pieces, for somebody who wants to check.
+    pub pieces: Vec<String>,
+    /// What losing it costs, in a sentence.
+    pub cost: Option<String>,
     pub confidence: crate::model::Confidence,
     /// The evidence, as sentences. Positive and negative alike.
     pub reasons: Vec<PlannedReason>,
@@ -1034,6 +1253,9 @@ pub struct PlannedItem {
     pub cautions: Vec<crate::safety::assess::Caution>,
     pub status: PlannedStatus,
     pub note: Option<String>,
+    /// Refused for how things are right now: it changed, or something is using
+    /// it. Another look may be all it takes.
+    pub look_again: bool,
     /// Kept in the Drawer until a person removes it, rather than expiring.
     pub kept_until_removed: bool,
 }
@@ -1058,11 +1280,15 @@ pub struct MovePlan {
     pub items: Vec<PlannedItem>,
     pub cautions: Vec<CautionGroup>,
     pub ready: u64,
+    /// What the ready items come to together, none of it counted twice.
     pub ready_bytes: u64,
-    /// Where things go.
-    pub drawer: std::path::PathBuf,
+    /// Where things go: on each drive, a Drawer of its own.
+    pub drawers: Vec<std::path::PathBuf>,
     pub retention_days: u32,
 }
+
+/// How many pieces of a finding are listed by name.
+const PIECES_SHOWN: usize = 12;
 
 /// Count what a folder holds, up to a limit. Links are counted, not followed.
 fn count_inside(path: &std::path::Path) -> Option<u64> {
@@ -1095,8 +1321,12 @@ impl AppState {
         let work = resolve(self, request, &mut results, &mut kept);
         let scope = self.action_scope();
         let all = CautionKind::ALL;
+        let quarantine = self.quarantine()?;
         let mut items: Vec<PlannedItem> = Vec::new();
-        let mut folders: Vec<(std::path::PathBuf, String)> = Vec::new();
+        let mut taken = Taken::default();
+        let mut going: Vec<CleanupCandidate> = Vec::new();
+        let mut drawers = std::collections::BTreeSet::new();
+        let glance = crate::workshop::Glance::default();
 
         for refused in results {
             items.push(PlannedItem {
@@ -1107,6 +1337,8 @@ impl AppState {
                 size: 0,
                 size_is_lower_bound: false,
                 contains: None,
+                pieces: Vec::new(),
+                cost: None,
                 confidence: crate::model::Confidence::Low,
                 reasons: Vec::new(),
                 remark: None,
@@ -1115,29 +1347,33 @@ impl AppState {
                 cautions: Vec::new(),
                 status: PlannedStatus::Refused,
                 note: refused.refusal.map(|r| r.message),
+                look_again: refused.needs_refresh || refused.retryable,
                 kept_until_removed: true,
             });
         }
 
         for item in work {
             let c = &item.candidate;
-            let ctx = scope.ctx(item.bidding, &all);
+            let ctx = crate::safety::ActionContext {
+                glance: Some(&glance),
+                ..scope.ctx(item.bidding, &all)
+            };
             let assessment = crate::safety::assess_live(c, &ctx);
             let shape = if c.is_shared_contents() {
                 PlannedShape::FilesInside
-            } else if c.target_kind == TargetKind::Directory {
-                PlannedShape::Folder
             } else {
-                PlannedShape::File
+                match c.target_kind {
+                    TargetKind::Directory => PlannedShape::Folder,
+                    TargetKind::Set => PlannedShape::Pieces,
+                    TargetKind::File => PlannedShape::File,
+                }
             };
 
-            let parent = folders
-                .iter()
-                .find(|(dir, _)| crate::safety::paths::is_strictly_within(&c.path, dir));
-            let (status, note) = if let Some((_, name)) = parent {
+            let mut look_again = false;
+            let (status, note) = if let Some(name) = taken.with(c) {
                 (
                     PlannedStatus::Included,
-                    Some(format!("Inside {name}, which moves as a whole.")),
+                    Some(format!("Part of {name}, and goes with it.")),
                 )
             } else {
                 let checked = if c.is_shared_contents() {
@@ -1145,18 +1381,24 @@ impl AppState {
                 } else {
                     crate::safety::authorize(c, &ctx).map(|_| ())
                 };
-                match checked {
-                    Ok(()) => (PlannedStatus::Ready, None),
-                    Err(error) => (PlannedStatus::Refused, Some(error.to_string())),
+                match checked.and_then(|()| quarantine.planned_drawer(&c.path)) {
+                    Ok(drawer) => {
+                        taken.add(c);
+                        going.push(c.clone());
+                        drawers.insert(drawer);
+                        (PlannedStatus::Ready, None)
+                    }
+                    Err(error) => {
+                        look_again =
+                            matches!(error, ScuttleError::Stale(_) | ScuttleError::InUse(_));
+                        (PlannedStatus::Refused, Some(error.to_string()))
+                    }
                 }
             };
-            if status == PlannedStatus::Ready && shape == PlannedShape::Folder {
-                folders.push((c.path.clone(), c.display_name.clone()));
-            }
-            let contains = if shape == PlannedShape::Folder && status == PlannedStatus::Ready {
-                count_inside(&c.path)
-            } else {
-                None
+            let contains = match shape {
+                PlannedShape::Folder if status == PlannedStatus::Ready => count_inside(&c.path),
+                PlannedShape::Pieces => Some(c.details.parts.len() as u64),
+                _ => None,
             };
             items.push(PlannedItem {
                 finding_id: c.id.clone(),
@@ -1164,8 +1406,16 @@ impl AppState {
                 path: c.path.clone(),
                 shape,
                 size: c.size,
-                size_is_lower_bound: c.developer_artifact().is_some_and(|s| !s.output.complete),
+                size_is_lower_bound: c.size_is_floor(),
                 contains,
+                pieces: c
+                    .details
+                    .parts
+                    .iter()
+                    .take(PIECES_SHOWN)
+                    .map(|part| part.rel.clone())
+                    .collect(),
+                cost: c.details.cost.clone(),
                 confidence: c.confidence,
                 reasons: c
                     .evidence
@@ -1182,6 +1432,7 @@ impl AppState {
                 cautions: assessment.cautions,
                 status,
                 note,
+                look_again,
             });
         }
 
@@ -1199,16 +1450,12 @@ impl AppState {
             }
         }
         cautions.sort_by_key(|g| g.kind);
-        let ready: Vec<&PlannedItem> = items
-            .iter()
-            .filter(|i| i.status == PlannedStatus::Ready)
-            .collect();
         Ok(MovePlan {
-            ready: ready.len() as u64,
-            ready_bytes: ready.iter().map(|i| i.size).sum(),
+            ready: going.len() as u64,
+            ready_bytes: crate::accounting::union_bytes(&going),
             items,
             cautions,
-            drawer: self.platform().quarantine_root(),
+            drawers: drawers.into_iter().collect(),
             retention_days: self.store().settings()?.quarantine_retention_days,
         })
     }

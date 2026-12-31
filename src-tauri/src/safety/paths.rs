@@ -5,8 +5,8 @@
 //! not inside `/home/alice`, and `C:\Users\Bob\..\Admin` is not inside
 //! `C:\Users\Bob`. Components are compared, never characters.
 
-use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
+use std::ffi::{OsStr, OsString};
+use std::path::{Component, Path, PathBuf, Prefix, PrefixComponent};
 
 /// macOS (APFS/HFS+ default) and Windows compare paths case-insensitively.
 /// Getting this wrong means a protected-path rule can be bypassed by
@@ -33,6 +33,7 @@ pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
+            Component::Prefix(prefix) => out.push(plain(prefix)),
             Component::CurDir => {}
             Component::ParentDir => {
                 // Only pop a real directory name. Never pop the prefix or the
@@ -51,6 +52,23 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// `\\?\C:\Users` is another spelling of `C:\Users`, the one Windows answers
+/// with when asked where something really is. Rules and comparisons go by
+/// names, so only the plain one is used here.
+fn plain(prefix: PrefixComponent<'_>) -> OsString {
+    match prefix.kind() {
+        Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)).into(),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut name = OsString::from(r"\\");
+            name.push(server);
+            name.push(r"\");
+            name.push(share);
+            name
+        }
+        _ => prefix.as_os_str().to_os_string(),
+    }
+}
+
 /// Normalized, case-folded components. The comparison currency of this module.
 ///
 /// Written to allocate once rather than building an intermediate `PathBuf`:
@@ -60,6 +78,7 @@ pub fn folded_components(path: &Path) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(8);
     for component in path.components() {
         match component {
+            Component::Prefix(prefix) => out.push(fold(&plain(prefix))),
             Component::CurDir => {}
             Component::ParentDir => {
                 // Only pop a real directory name; `/..` is `/`.
@@ -71,6 +90,11 @@ pub fn folded_components(path: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// Do these name the same place, the way this system compares names?
+pub fn same(a: &Path, b: &Path) -> bool {
+    folded_components(a) == folded_components(b)
 }
 
 /// Is this folded component a filesystem root rather than a directory name?
@@ -184,6 +208,45 @@ pub fn link_check_base(path: &Path, home: Option<&Path>) -> PathBuf {
     base
 }
 
+/// The path with every link in it followed, if there is anything there.
+pub fn resolved(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok().map(|p| normalize(&p))
+}
+
+/// Where this really is, when its name does not say so.
+///
+/// Every rule goes by names, so a place that is reached through a link, or
+/// under a second name (`/Volumes/Macintosh HD/Users` is `/Users`), would slip
+/// past them. What comes back is the name the rules know it by. `None` means
+/// that the name is as good as any, or that nothing is there right now.
+pub fn elsewhere(path: &Path, home: &Path) -> Option<PathBuf> {
+    let named = normalize(path);
+    let linked = link_on_the_way(&named, home).is_some();
+    if !linked && is_within(&named, home) {
+        return None;
+    }
+    let real = resolved(&named)?;
+    let back_home = resolved(home)
+        .and_then(|home| real.strip_prefix(home).ok().map(Path::to_path_buf))
+        .map(|inside| normalize(&home.join(inside)));
+    back_home
+        .or_else(|| linked.then_some(real))
+        .filter(|place| !same(place, &named))
+}
+
+/// The first link that has to be followed to get here, not counting the ones
+/// the system put there: `/var` and `/tmp` on a Mac, and whatever lies above
+/// the home folder.
+pub fn link_on_the_way(path: &Path, home: &Path) -> Option<PathBuf> {
+    let named = normalize(path);
+    let outset: PathBuf = if is_within(&named, home) {
+        normalize(home)
+    } else {
+        named.components().take(2).collect()
+    };
+    first_link_below(&named, &outset)
+}
+
 /// Is `rel` a relative path that stays inside whatever it is joined to? Only
 /// plain names separated by `/`: no `..`, no `.`, no empty parts, no drive or
 /// stream syntax, no backslashes.
@@ -197,6 +260,14 @@ pub fn is_contained_rel(rel: &str) -> bool {
                 && !part.contains(':')
                 && !part.contains('\0')
         })
+}
+
+/// [`is_within`] for relative `a/b/c` paths that were built the same way, so
+/// there is nothing to normalise.
+pub fn is_rel_within(child: &str, ancestor: &str) -> bool {
+    child
+        .strip_prefix(ancestor)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 #[cfg(windows)]
@@ -356,5 +427,61 @@ mod tests {
             first_link_below(Path::new("/elsewhere/x"), tmp.path()),
             None
         );
+    }
+
+    fn link(from: &Path, to: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, from).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(to, from).unwrap();
+    }
+
+    #[test]
+    fn a_place_goes_by_the_name_the_rules_know_it_by() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("people/me");
+        let drive = tmp.path().join("drive");
+        for folder in ["Code/app", "Documents/Papers"] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        std::fs::create_dir_all(drive.join("Downloads/old")).unwrap();
+        // As good a name as any, there or not.
+        assert_eq!(elsewhere(&home.join("Code/app"), &home), None);
+        assert_eq!(elsewhere(&drive.join("Downloads"), &home), None);
+        assert_eq!(elsewhere(&home.join("Nowhere"), &home), None);
+
+        // Moved to another drive, with a link left behind.
+        link(&home.join("Downloads"), &drive.join("Downloads"));
+        assert_eq!(
+            elsewhere(&home.join("Downloads/old"), &home),
+            resolved(&drive.join("Downloads/old"))
+        );
+        // Moved within the home folder.
+        link(&home.join("Papers"), &home.join("Documents/Papers"));
+        assert_eq!(
+            elsewhere(&home.join("Papers"), &home),
+            Some(home.join("Documents/Papers"))
+        );
+        // The home folder under another name, as a start-up drive has two.
+        link(&tmp.path().join("alias"), &tmp.path().join("people"));
+        assert_eq!(
+            elsewhere(&tmp.path().join("alias/me/Code"), &home),
+            Some(home.join("Code"))
+        );
+        // Where a link leads to a drive that is not here, nothing can be said.
+        link(&home.join("Music"), &tmp.path().join("unplugged/Music"));
+        assert_eq!(elsewhere(&home.join("Music"), &home), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_long_spelling_of_a_windows_path_is_the_same_place() {
+        for (long, plain) in [
+            (r"\\?\C:\Users\me\.ssh", r"C:\Users\me\.ssh"),
+            (r"\\?\UNC\server\share\x", r"\\server\share\x"),
+        ] {
+            assert_eq!(normalize(Path::new(long)), Path::new(plain));
+            assert!(same(Path::new(long), Path::new(plain)));
+        }
     }
 }

@@ -97,10 +97,15 @@ fn an_uninstalled_game_is_found_and_its_save_data_is_spared() {
     let world = abandoned_game();
     let outcome = rummage(&world);
 
-    let cyberpunk = named(&outcome, "Cyberpunk 2077").expect("the uninstalled game");
-    assert_eq!(cyberpunk.category, Category::Ghosts);
-    // Found and explained, and a person's to move — but an application's
-    // folder is never something Scuttle sweeps up on its own.
+    let of_game = |name: &str| {
+        in_category(&outcome, Category::Games)
+            .into_iter()
+            .find(|c| c.details.origin.as_ref().is_some_and(|o| o.name == name))
+    };
+    let cyberpunk = of_game("Cyberpunk 2077").expect("the uninstalled game");
+    assert!(cyberpunk.path.ends_with("Cyberpunk 2077"));
+    // Found and explained, and a person's to move — but a whole game is never
+    // something Scuttle sweeps up on its own.
     assert_eq!(cyberpunk.recommended_action, RecommendedAction::Review);
     assert!(cyberpunk
         .evidence
@@ -108,16 +113,12 @@ fn an_uninstalled_game_is_found_and_its_save_data_is_spared() {
         .any(|e| e.summary.contains("Steam has no installation")));
 
     // Same situation, but with saved progress in it.
-    let rpg = named(&outcome, "Old RPG").expect("the game with saves");
-    assert_eq!(rpg.risk, Risk::High);
-    assert_eq!(
-        rpg.recommended_action,
-        RecommendedAction::InspectOnly,
-        "a folder with save data in it must never be proposed for cleanup"
-    );
+    let rpg = of_game("Old RPG").expect("the game with saves");
+    let parts: Vec<&str> = rpg.details.parts.iter().map(|p| p.rel.as_str()).collect();
+    assert_eq!(parts, ["shadercache"], "the saves beside it stay");
 
     // And the game that is still installed is left entirely alone.
-    assert!(named(&outcome, "Hades").is_none());
+    assert!(of_game("Hades").is_none());
 }
 
 #[test]
@@ -174,7 +175,7 @@ fn large_files_are_surfaced_but_never_recommended() {
 }
 
 #[test]
-fn developer_debris_stays_hidden_until_it_is_asked_for() {
+fn projects_are_looked_at_only_when_asked_for() {
     let mut world = developer_project();
     let quiet = rummage(&world);
     assert!(

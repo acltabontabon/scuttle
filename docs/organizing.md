@@ -9,8 +9,8 @@ not free storage or put files into the Drawer.
 1. Run **Rummage**. Scuttle checks files directly in Desktop, Downloads, and
    Documents; custom scan-root choices limit those locations. Existing folders
    are not recursively searched for organization.
-2. Choose **Organize…** from Findings or a screenshot/installer pile. Recent
-   screenshots are included, even when cleanup has nothing to suggest.
+2. Choose **Organize…** in Findings. Recent screenshots are included, even when
+   cleanup has nothing to suggest.
 3. Select the files. Screenshots have local, bounded thumbnail previews. Choose
    **Change folder** to select another destination with the native folder picker.
 4. Choose **Review organization**. Check the exact source and destination paths,
@@ -32,7 +32,7 @@ without asking for additional permissions.
 
 ## A way back
 
-Open **Organization history** from Findings, even when no cleanup piles remain.
+Open **Organization history** from Findings, even when there is nothing to clean up.
 Each batch has per-file outcomes, **Open folder**, and **Undo**. History and
 recovery records survive restarts and never expire with the Drawer.
 

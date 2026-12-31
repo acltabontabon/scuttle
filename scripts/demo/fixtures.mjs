@@ -91,6 +91,46 @@ const BULK = Number(process.env.SCUTTLE_DEMO_BULK ?? 300_000);
   }
 }
 
+// --- A game somebody works on every day --------------------------------------
+// Cargo gives every compiled unit a folder of its own, with a fingerprint that
+// names the compiler. Two compilers have been at work here, and a release was
+// built in spring. Only what belongs to today's compiler is still in use.
+{
+  const project = 'Code/harbour-lights';
+  const text = (relative, days, content) => file(`${project}/${relative}`, { days, content });
+  text('Cargo.toml', 1, '[package]\nname = "harbour-lights"\nversion = "0.4.0"\nedition = "2024"\n\n[dependencies]\nbevy = "0.19"\n');
+  text('Cargo.lock', 9, 'version = 4\n\n[[package]]\nname = "bevy"\nversion = "0.19.0"\n');
+  text('src/main.rs', 0, 'fn main() {}\n');
+  text('target/CACHEDIR.TAG', 204, 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n');
+  text('target/.rustc_info.json', 0, '{}');
+  const unit = (profile, name, hash, rustc, days, size) => {
+    const at = `target/${profile}/build/${name}/${hash}`;
+    text(`${at}/fingerprint/lib-${name}.json`, days, JSON.stringify({ rustc, features: '[]' }));
+    file(`${project}/${at}/out/lib${name}.rlib`, { size, days, seed: `${profile}-${hash}` });
+  };
+  const crates = ['bevy_render', 'bevy_ecs', 'bevy_pbr', 'naga', 'wgpu_core', 'rapier3d', 'harbour_lights'];
+  text('target/debug/.cargo-build-lock', 0, '');
+  text('target/release/.cargo-build-lock', 163, '');
+  crates.forEach((name, n) => {
+    const id = String(n).padStart(2, '0');
+    unit('debug', name, `00000000000000${id}`, 1184, 47 + n, (30 - n) * MB);
+    unit('debug', name, `10000000000000${id}`, 1191, n === 6 ? 0 : 31, (30 - n) * MB);
+    unit('release', name, `20000000000000${id}`, 1184, 163, (18 - n) * MB);
+  });
+}
+
+// --- A site nobody has opened since the summer -------------------------------
+{
+  const project = 'Code/tide-tables';
+  file(`${project}/package.json`, { days: 171, content: '{"name":"tide-tables","dependencies":{"next":"^16.1.0"}}\n' });
+  file(`${project}/package-lock.json`, { days: 171, content: '{"name":"tide-tables","lockfileVersion":3,"packages":{}}\n' });
+  file(`${project}/app/page.tsx`, { days: 171, content: 'export default () => null\n' });
+  file(`${project}/.next/BUILD_ID`, { days: 171, content: 'q7x\n' });
+  for (let n = 0; n < 6; n += 1) {
+    file(`${project}/.next/cache/webpack/client-production/${n}.pack`, { size: 13 * MB, days: 171, seed: `pack-${n}` });
+  }
+}
+
 // --- Software that is no longer installed ------------------------------------
 // Application Support folders whose bundle identifiers match nothing on this
 // machine, because these products do not exist. That is what a real leftover

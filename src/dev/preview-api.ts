@@ -1,6 +1,8 @@
 import type { OrganizationBatch, OrganizationInventory, OrganizationKind, OrganizationGrouping, OrganizationPreference, OrganizationPlan } from '@/features/organization/types'
 import { api } from '@/lib/ipc'
 
+import { HISTORY } from './fixtures'
+
 /** Browser-only fixtures for settings that normally load from the native app. */
 export function installPreviewApi() {
   const originals = { ...api }
@@ -46,7 +48,9 @@ export function installPreviewApi() {
       { label: 'Caches', path: '/Users/demo/Library/Caches' },
     ],
     developerRoots: async () => ['/Users/demo/Projects'],
+    chooseFolder: async () => '/Volumes/Archive/Old installers',
     ignored: async () => [],
+    history: async () => HISTORY,
     about: async () => ({ version: 'preview · sample data', platform: 'Browser preview', quarantine_root: '/Users/demo/Scuttle/Drawer' }),
   })
   return () => Object.assign(api, originals)

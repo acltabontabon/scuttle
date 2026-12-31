@@ -329,7 +329,7 @@ impl Updater {
         current: Version,
     ) -> Updater {
         Updater::with_clock(backend, host, publisher, current, || {
-            chrono::Utc::now().timestamp()
+            crate::clock::now_unix()
         })
     }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { bytes, bytesParts, daysUntil, findingBytes, scatter, shortPath, whenish } from './format'
+import type { Details } from './types'
+import { atLeast, bytes, bytesParts, count, daysUntil, findingBytes, scatter, shortPath, whenish } from './format'
 
 /**
  * `bytes` intentionally duplicates `human_bytes` in the Rust core. These tests
@@ -8,17 +9,16 @@ import { bytes, bytesParts, daysUntil, findingBytes, scatter, shortPath, whenish
  * two different sizes depending on which screen you are looking at.
  */
 describe('bytes', () => {
-  it('distinguishes partial developer sizes from complete and legacy measurements', () => {
-    const finding = (complete: boolean) => ({
-      size: 1024 ** 2 * 110,
-      evidence: [{
-        kind: { kind: 'DEVELOPER_ARTIFACT', state: { output: { complete } } },
-        summary: '', weight: 0, negative: false, risk_floor: null,
-      }],
+  it('says so when a size is only what could be read', () => {
+    const size = 1024 ** 2 * 110
+    const measured = (partial: boolean) => ({
+      size,
+      details: { disk: { logical: size, allocated: size, reclaimable: size, partial } } as Details,
     })
-    expect(findingBytes(finding(false))).toBe('at least 110 MB')
-    expect(findingBytes(finding(true))).toBe('110 MB')
-    expect(findingBytes({ size: 1024, evidence: [] })).toBe('1.00 KB')
+    expect(findingBytes(measured(true))).toBe('at least 110 MB')
+    expect(findingBytes(measured(false))).toBe('110 MB')
+    expect(findingBytes({ size: 1024 })).toBe('1.00 KB')
+    expect(atLeast(1024, true)).toBe('at least 1.00 KB')
   })
 
   it('matches the core rounding rules', () => {
@@ -114,5 +114,14 @@ describe('scatter', () => {
       expect(value).toBeGreaterThanOrEqual(0)
       expect(value).toBeLessThan(1)
     }
+  })
+})
+
+describe('count', () => {
+  it('uses the right word for one and for many', () => {
+    expect(count(1, 'thing')).toBe('1 thing')
+    expect(count(0, 'thing')).toBe('0 things')
+    expect(count(1204, 'thing')).toBe('1,204 things')
+    expect(count(2, 'copy', 'copies')).toBe('2 copies')
   })
 })
