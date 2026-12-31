@@ -108,6 +108,14 @@ preserved. This preview is read-only; it does not remove dependencies.
 
 ## Bring Scuttle home
 
+On macOS, install with [Homebrew](https://github.com/acltabontabon/homebrew-tap):
+
+```sh
+brew install --cask acltabontabon/tap/scuttle
+```
+
+Or download an installer:
+
 | Platform | Download |
 | --- | --- |
 | macOS · Apple silicon | [Latest `.dmg`](https://github.com/acltabontabon/scuttle/releases/latest) |

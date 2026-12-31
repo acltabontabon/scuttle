@@ -1,5 +1,23 @@
 # Installing Scuttle
 
+## Homebrew on macOS
+
+Install the matching Apple silicon or Intel build from the Homebrew tap:
+
+```sh
+brew install --cask acltabontabon/tap/scuttle
+```
+
+Homebrew verifies the installer checksum and installs Scuttle in Applications.
+The first-launch steps below still apply. Scuttle can update itself; to include
+it explicitly in a Homebrew upgrade, run
+`brew upgrade --cask --greedy acltabontabon/tap/scuttle`.
+
+`brew uninstall --cask acltabontabon/tap/scuttle` removes the app and preserves
+your drawer, organization history and settings.
+
+## Download and first launch
+
 Scuttle is built without paid code-signing certificates: it is **not signed with
 an Apple Developer ID and not notarized** on macOS, and the Windows installer is
 **unsigned**. Neither operating system can tell you who made it, so both will say
